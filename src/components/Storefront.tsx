@@ -464,7 +464,7 @@ export function Storefront({ onNavigateAdmin }: StorefrontProps) {
       </div>
 
       {/* FEATURED COLLECTION */}
-      <section id="products" className="mx-auto max-w-6xl px-4 py-12 sm:px-6 sm:py-16 lg:py-20">
+      <section id="products" className="mx-auto max-w-6xl scroll-mt-16 px-4 py-12 sm:px-6 sm:py-16 lg:py-20">
         <div className="mb-8 flex flex-col justify-between gap-4 sm:mb-10 md:flex-row md:items-end md:gap-5">
           <div>
             {content.products_eyebrow && (
@@ -508,16 +508,16 @@ export function Storefront({ onNavigateAdmin }: StorefrontProps) {
         </div>
 
         {loading ? (
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-5 lg:grid-cols-3 lg:gap-6">
+          <div className="grid grid-cols-2 gap-3 sm:gap-5 lg:grid-cols-3 lg:gap-6">
             {[0, 1, 2, 3, 4, 5].map((n) => (
               <div
                 key={n}
-                className="overflow-hidden rounded-xl border border-[#dce6f0] bg-white p-4"
+                className="overflow-hidden rounded-xl border border-[#dce6f0] bg-white p-2.5 sm:p-4"
               >
-                <div className="mb-4 aspect-[4/3] w-full animate-pulse rounded-lg bg-[#e9f0f7]" />
-                <div className="mb-2 h-3 w-28 animate-pulse rounded bg-[#e9f0f7]" />
-                <div className="mb-2 h-5 w-40 animate-pulse rounded bg-[#e9f0f7]" />
-                <div className="mb-5 h-4 w-32 animate-pulse rounded bg-[#e9f0f7]" />
+                <div className="mb-2.5 aspect-square w-full animate-pulse rounded-lg bg-[#e9f0f7] sm:mb-4 sm:aspect-[4/3]" />
+                <div className="mb-1.5 h-3 w-20 animate-pulse rounded bg-[#e9f0f7] sm:mb-2 sm:w-28" />
+                <div className="mb-1.5 h-4 w-28 animate-pulse rounded bg-[#e9f0f7] sm:mb-2 sm:h-5 sm:w-40" />
+                <div className="mb-3 h-3.5 w-24 animate-pulse rounded bg-[#e9f0f7] sm:mb-5 sm:h-4 sm:w-32" />
                 <div className="h-10 w-full animate-pulse rounded-lg bg-[#e9f0f7]" />
               </div>
             ))}
@@ -550,7 +550,7 @@ export function Storefront({ onNavigateAdmin }: StorefrontProps) {
             </button>
           </div>
         ) : (
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-5 lg:grid-cols-3 lg:gap-6">
+          <div className="grid grid-cols-2 gap-3 sm:gap-5 lg:grid-cols-3 lg:gap-6">
             {filteredProducts.map((product) => {
               const inCartQty =
                 cart.find((c) => c.productId === product.id)?.qty ?? 0;
@@ -561,9 +561,9 @@ export function Storefront({ onNavigateAdmin }: StorefrontProps) {
               return (
                 <article
                   key={product.id}
-                  className="group flex flex-col overflow-hidden rounded-xl border border-[#dce6f0] bg-white p-4 transition-transform duration-200 hover:-translate-y-0.5 hover:shadow-[0_12px_28px_rgba(9,32,53,0.08)]"
+                  className="group flex flex-col overflow-hidden rounded-xl border border-[#dce6f0] bg-white p-2.5 transition-transform duration-200 hover:-translate-y-0.5 hover:shadow-[0_12px_28px_rgba(9,32,53,0.08)] sm:p-4"
                 >
-                  <div className="mb-4 aspect-[4/3] w-full overflow-hidden rounded-lg bg-[#f4f7fb]">
+                  <div className="mb-2.5 aspect-square w-full overflow-hidden rounded-lg bg-[#f4f7fb] sm:mb-4 sm:aspect-[4/3]">
                     <BottleVisual
                       name={product.name}
                       label={product.label}
@@ -574,7 +574,7 @@ export function Storefront({ onNavigateAdmin }: StorefrontProps) {
                     />
                   </div>
 
-                  <div className="mb-1.5 flex items-center gap-2 text-xs text-[#52687c]">
+                  <div className="mb-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] leading-tight text-[#52687c] sm:mb-1.5 sm:gap-2 sm:text-xs">
                     <span className="font-medium text-[#143656]">{product.badge}</span>
                     <span aria-hidden="true">·</span>
                     <span
@@ -590,22 +590,24 @@ export function Storefront({ onNavigateAdmin }: StorefrontProps) {
                     </span>
                   </div>
 
-                  <div className="mb-1 flex items-baseline justify-between gap-3">
-                    <h3 className="text-[16px] font-semibold text-[#092035]">
+                  <div className="mb-0.5 flex flex-col gap-0.5 sm:mb-1 sm:flex-row sm:items-baseline sm:justify-between sm:gap-3">
+                    <h3 className="text-[13.5px] leading-snug font-semibold text-[#092035] sm:text-[16px]">
                       {product.name}
                     </h3>
-                    <span className="font-mono text-[15px] font-semibold text-[#092035] tabular-nums">
+                    <span className="font-mono text-[13px] font-semibold text-[#092035] tabular-nums sm:text-[15px]">
                       ${Number(product.price).toFixed(2)}
                     </span>
                   </div>
 
-                  <p className="mb-5 text-sm text-[#52687c]">{product.sub}</p>
+                  <p className="mb-3 text-xs leading-snug text-[#52687c] sm:mb-5 sm:text-sm">
+                    {product.sub}
+                  </p>
 
                   <button
                     type="button"
                     disabled={soldOut || maxReached}
                     onClick={() => addToCart(product)}
-                    className={`mt-auto flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-lg text-sm font-semibold transition-colors disabled:cursor-not-allowed disabled:bg-[#cbd7e3] disabled:text-[#52687c] sm:h-10 ${
+                    className={`mt-auto flex h-10 w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg px-2 text-xs font-semibold whitespace-nowrap transition-colors disabled:cursor-not-allowed disabled:bg-[#cbd7e3] disabled:text-[#52687c] sm:gap-2 sm:px-3 sm:text-sm ${
                       justAdded
                         ? 'bg-[#14532d] text-white'
                         : 'bg-[#092035] text-white hover:bg-[#143656]'
@@ -614,11 +616,15 @@ export function Storefront({ onNavigateAdmin }: StorefrontProps) {
                     {soldOut ? (
                       'Out of Stock'
                     ) : maxReached ? (
-                      'Max Stock in Cart'
+                      <>
+                        <span className="sm:hidden">Max in Cart</span>
+                        <span className="hidden sm:inline">Max Stock in Cart</span>
+                      </>
                     ) : justAdded ? (
                       <>
-                        <Check className="h-4 w-4" />
-                        <span>Added to cart</span>
+                        <Check className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
+                        <span className="sm:hidden">Added</span>
+                        <span className="hidden sm:inline">Added to cart</span>
                       </>
                     ) : (
                       'Add to cart'

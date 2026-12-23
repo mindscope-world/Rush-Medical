@@ -1,0 +1,6 @@
+{
+  "name": "Apex Protein",
+  "description": "Full-stack gym protein shake store with live SQLite inventory, atomic order checkout, and a protected admin dashboard.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

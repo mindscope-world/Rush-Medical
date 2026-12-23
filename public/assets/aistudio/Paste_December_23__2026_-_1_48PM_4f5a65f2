@@ -1,0 +1,1511 @@
+Here is a complete, runnable **full-stack e-commerce application** for your gym protein shake store (**Apex Protein**) with a **Node.js + Express + SQLite** backend, a live storefront synced to the database, real order checkout, and a password-protected **Admin Dashboard** at `/admin`.
+
+---
+
+### Project Structure
+
+```text
+apex-protein/
+├── package.json
+├── server.js
+├── db.js
+└── public/
+    ├── index.html   (Customer Storefront)
+    └── admin.html   (Admin Dashboard)
+```
+
+---
+
+### 1. `package.json`
+
+```json
+{
+  "name": "apex-protein-fullstack",
+  "version": "1.0.0",
+  "description": "Full-stack gym protein shake store with admin dashboard",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "bcryptjs": "^2.4.3",
+    "better-sqlite3": "^11.7.0",
+    "express": "^4.21.2",
+    "jsonwebtoken": "^9.0.2"
+  }
+}
+```
+
+---
+
+### 2. `db.js` (SQLite Database & Initial Seed Data)
+
+```javascript
+const Database = require("better-sqlite3");
+const bcrypt = require("bcryptjs");
+const path = require("path");
+
+const db = new Database(path.join(__dirname, "store.db"));
+db.pragma("journal_mode = WAL");
+db.pragma("foreign_keys = ON");
+
+// Create tables
+db.exec(`
+  CREATE TABLE IF NOT EXISTS admins (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    username TEXT UNIQUE NOT NULL,
+    password_hash TEXT NOT NULL,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+  );
+
+  CREATE TABLE IF NOT EXISTS products (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    badge TEXT NOT NULL,
+    sub TEXT NOT NULL,
+    label TEXT NOT NULL,
+    cap_color TEXT NOT NULL DEFAULT '#143d66',
+    price REAL NOT NULL,
+    stock INTEGER NOT NULL DEFAULT 25,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+  );
+
+  CREATE TABLE IF NOT EXISTS orders (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    customer_name TEXT NOT NULL,
+    customer_email TEXT NOT NULL,
+    customer_phone TEXT NOT NULL,
+    shipping_address TEXT NOT NULL,
+    total_amount REAL NOT NULL,
+    status TEXT NOT NULL DEFAULT 'Pending',
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+  );
+
+  CREATE TABLE IF NOT EXISTS order_items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    order_id INTEGER NOT NULL,
+    product_id INTEGER,
+    product_name TEXT NOT NULL,
+    unit_price REAL NOT NULL,
+    quantity INTEGER NOT NULL,
+    FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE
+  );
+`);
+
+// Seed default admin account if none exists
+const adminCount = db.prepare("SELECT COUNT(*) AS count FROM admins").get().count;
+if (adminCount === 0) {
+  const defaultUsername = process.env.ADMIN_USER || "admin";
+  const defaultPassword = process.env.ADMIN_PASS || "admin123";
+  const hash = bcrypt.hashSync(defaultPassword, 10);
+  db.prepare("INSERT INTO admins (username, password_hash) VALUES (?, ?)").run(defaultUsername, hash);
+}
+
+// Seed initial protein shake products if empty
+const productCount = db.prepare("SELECT COUNT(*) AS count FROM products").get().count;
+if (productCount === 0) {
+  const insert = db.prepare(`
+    INSERT INTO products (name, badge, sub, label, cap_color, price, stock)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
+  `);
+
+  const seedProducts = [
+    ["Double Chocolate", "30g Protein", "Whey Isolate Recovery", "CHOCO", "#143d66", 39, 40],
+    ["Vanilla Bean", "30g Protein", "Whey Isolate Recovery", "VANILLA", "#143d66", 39, 35],
+    ["Salted Caramel", "Plant Based", "Organic Pea & Almond", "PLANT", "#2d5a43", 42, 28],
+    ["Iced Mocha", "Zero Sugar", "Whey + 100mg Caffeine", "MOCHA", "#3b2c25", 44, 22],
+    ["Cookies & Cream", "Night Blend", "Slow-Release Casein", "CASEIN", "#143d66", 41, 18],
+    ["Peanut Butter Cup", "42g Mass", "High-Calorie Bulking", "PRO 42", "#5e3e1c", 49, 15]
+  ];
+
+  const seedMany = db.transaction((items) => {
+    for (const item of items) insert.run(...item);
+  });
+  seedMany(seedProducts);
+}
+
+module.exports = db;
+```
+
+---
+
+### 3. `server.js` (Express API & Auth Middleware)
+
+```javascript
+const express = require("express");
+const path = require("path");
+const bcrypt = require("bcryptjs");
+const jwt = require("jsonwebtoken");
+const db = require("./db");
+
+const app = express();
+const PORT = process.env.PORT || 3000;
+const JWT_SECRET = process.env.JWT_SECRET || "change-this-secret-in-production";
+
+app.use(express.json());
+app.use(express.static(path.join(__dirname, "public")));
+
+// Direct route for /admin
+app.get("/admin", (req, res) => {
+  res.sendFile(path.join(__dirname, "public", "admin.html"));
+});
+
+// Auth Middleware
+function requireAdmin(req, res, next) {
+  const authHeader = req.headers.authorization || "";
+  const token = authHeader.startsWith("Bearer ") ? authHeader.slice(7) : null;
+  if (!token) return res.status(401).json({ error: "Unauthorized" });
+
+  try {
+    const payload = jwt.verify(token, JWT_SECRET);
+    req.admin = payload;
+    next();
+  } catch {
+    return res.status(401).json({ error: "Invalid or expired token" });
+  }
+}
+
+// ==================== PUBLIC ROUTES ====================
+
+// List products (optional ?q= filter)
+app.get("/api/products", (req, res) => {
+  const q = (req.query.q || "").trim();
+  if (q) {
+    const like = `%${q}%`;
+    const rows = db
+      .prepare("SELECT * FROM products WHERE name LIKE ? OR sub LIKE ? OR badge LIKE ? ORDER BY id ASC")
+      .all(like, like, like);
+    return res.json(rows);
+  }
+  const rows = db.prepare("SELECT * FROM products ORDER BY id ASC").all();
+  res.json(rows);
+});
+
+// Create order (server calculates prices & updates stock atomically)
+app.post("/api/orders", (req, res) => {
+  const { customerName, customerEmail, customerPhone, shippingAddress, items } = req.body;
+
+  if (!customerName || !customerEmail || !customerPhone || !shippingAddress) {
+    return res.status(400).json({ error: "Please fill in all shipping fields." });
+  }
+  if (!Array.isArray(items) || items.length === 0) {
+    return res.status(400).json({ error: "Your cart is empty." });
+  }
+
+  const getProduct = db.prepare("SELECT * FROM products WHERE id = ?");
+  const deductStock = db.prepare("UPDATE products SET stock = stock - ? WHERE id = ? AND stock >= ?");
+  const insertOrder = db.prepare(`
+    INSERT INTO orders (customer_name, customer_email, customer_phone, shipping_address, total_amount, status)
+    VALUES (?, ?, ?, ?, ?, 'Pending')
+  `);
+  const insertItem = db.prepare(`
+    INSERT INTO order_items (order_id, product_id, product_name, unit_price, quantity)
+    VALUES (?, ?, ?, ?, ?)
+  `);
+
+  try {
+    const createOrderTx = db.transaction(() => {
+      let totalAmount = 0;
+      const verifiedItems = [];
+
+      for (const reqItem of items) {
+        const qty = Number(reqItem.qty);
+        if (!Number.isInteger(qty) || qty <= 0) {
+          throw new Error("Invalid item quantity.");
+        }
+
+        const product = getProduct.get(reqItem.productId);
+        if (!product) {
+          throw new Error("One of the products in your cart no longer exists.");
+        }
+
+        const updated = deductStock.run(qty, product.id, qty);
+        if (updated.changes === 0) {
+          throw new Error(`Insufficient stock for ${product.name} (${product.stock} left).`);
+        }
+
+        totalAmount += product.price * qty;
+        verifiedItems.push({
+          productId: product.id,
+          productName: product.name,
+          unitPrice: product.price,
+          quantity: qty
+        });
+      }
+
+      const orderResult = insertOrder.run(
+        customerName.trim(),
+        customerEmail.trim(),
+        customerPhone.trim(),
+        shippingAddress.trim(),
+        Number(totalAmount.toFixed(2))
+      );
+
+      const orderId = orderResult.lastInsertRowid;
+      for (const item of verifiedItems) {
+        insertItem.run(orderId, item.productId, item.productName, item.unitPrice, item.quantity);
+      }
+
+      return { orderId, totalAmount: Number(totalAmount.toFixed(2)) };
+    });
+
+    const result = createOrderTx();
+    res.status(201).json(result);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+// ==================== AUTH ROUTE ====================
+
+app.post("/api/auth/login", (req, res) => {
+  const { username, password } = req.body;
+  if (!username || !password) {
+    return res.status(400).json({ error: "Username and password required." });
+  }
+
+  const admin = db.prepare("SELECT * FROM admins WHERE username = ?").get(username);
+  if (!admin || !bcrypt.compareSync(password, admin.password_hash)) {
+    return res.status(401).json({ error: "Invalid credentials." });
+  }
+
+  const token = jwt.sign({ id: admin.id, username: admin.username }, JWT_SECRET, { expiresIn: "12h" });
+  res.json({ token, username: admin.username });
+});
+
+// ==================== ADMIN ROUTES ====================
+
+app.get("/api/admin/stats", requireAdmin, (req, res) => {
+  const revenue = db
+    .prepare("SELECT COALESCE(SUM(total_amount), 0) AS total FROM orders WHERE status != 'Cancelled'")
+    .get().total;
+  const totalOrders = db.prepare("SELECT COUNT(*) AS count FROM orders").get().count;
+  const pendingOrders = db.prepare("SELECT COUNT(*) AS count FROM orders WHERE status = 'Pending'").get().count;
+  const totalProducts = db.prepare("SELECT COUNT(*) AS count FROM products").get().count;
+  const lowStock = db.prepare("SELECT COUNT(*) AS count FROM products WHERE stock <= 10").get().count;
+
+  res.json({ revenue, totalOrders, pendingOrders, totalProducts, lowStock });
+});
+
+app.post("/api/admin/products", requireAdmin, (req, res) => {
+  const { name, badge, sub, label, cap_color, price, stock } = req.body;
+  if (!name || !badge || !sub || !label || price == null || stock == null) {
+    return res.status(400).json({ error: "All product fields are required." });
+  }
+
+  const numPrice = Number(price);
+  const numStock = Number(stock);
+  if (isNaN(numPrice) || numPrice <= 0 || !Number.isInteger(numStock) || numStock < 0) {
+    return res.status(400).json({ error: "Invalid price or stock value." });
+  }
+
+  const info = db
+    .prepare(`
+      INSERT INTO products (name, badge, sub, label, cap_color, price, stock)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `)
+    .run(name.trim(), badge.trim(), sub.trim(), label.trim().toUpperCase(), cap_color || "#143d66", numPrice, numStock);
+
+  const created = db.prepare("SELECT * FROM products WHERE id = ?").get(info.lastInsertRowid);
+  res.status(201).json(created);
+});
+
+app.put("/api/admin/products/:id", requireAdmin, (req, res) => {
+  const { name, badge, sub, label, cap_color, price, stock } = req.body;
+  const id = Number(req.params.id);
+
+  const existing = db.prepare("SELECT * FROM products WHERE id = ?").get(id);
+  if (!existing) return res.status(404).json({ error: "Product not found." });
+
+  const numPrice = Number(price);
+  const numStock = Number(stock);
+  if (!name || !badge || !sub || !label || isNaN(numPrice) || numPrice <= 0 || !Number.isInteger(numStock) || numStock < 0) {
+    return res.status(400).json({ error: "Invalid product fields." });
+  }
+
+  db.prepare(`
+    UPDATE products
+    SET name = ?, badge = ?, sub = ?, label = ?, cap_color = ?, price = ?, stock = ?
+    WHERE id = ?
+  `).run(name.trim(), badge.trim(), sub.trim(), label.trim().toUpperCase(), cap_color || existing.cap_color, numPrice, numStock, id);
+
+  res.json(db.prepare("SELECT * FROM products WHERE id = ?").get(id));
+});
+
+app.delete("/api/admin/products/:id", requireAdmin, (req, res) => {
+  const result = db.prepare("DELETE FROM products WHERE id = ?").run(Number(req.params.id));
+  if (result.changes === 0) return res.status(404).json({ error: "Product not found." });
+  res.json({ deleted: true });
+});
+
+app.get("/api/admin/orders", requireAdmin, (req, res) => {
+  const orders = db.prepare("SELECT * FROM orders ORDER BY created_at DESC, id DESC").all();
+  const getItems = db.prepare("SELECT * FROM order_items WHERE order_id = ?");
+
+  const hydrated = orders.map((o) => ({
+    ...o,
+    items: getItems.all(o.id)
+  }));
+  res.json(hydrated);
+});
+
+app.patch("/api/admin/orders/:id", requireAdmin, (req, res) => {
+  const allowed = ["Pending", "Processing", "Shipped", "Delivered", "Cancelled"];
+  const { status } = req.body;
+  if (!allowed.includes(status)) {
+    return res.status(400).json({ error: "Invalid status value." });
+  }
+
+  const result = db.prepare("UPDATE orders SET status = ? WHERE id = ?").run(status, Number(req.params.id));
+  if (result.changes === 0) return res.status(404).json({ error: "Order not found." });
+  res.json({ updated: true, status });
+});
+
+app.listen(PORT, () => {
+  console.log(`Apex Protein Storefront: http://localhost:${PORT}`);
+  console.log(`Admin Dashboard:         http://localhost:${PORT}/admin`);
+});
+```
+
+---
+
+### 4. `public/index.html` (Customer Storefront Connected to Backend)
+
+```html
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Apex Protein — Premium Gym Protein Shakes</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg-page: #edf3f9;
+      --bg-card: #ffffff;
+      --navy-deep: #092035;
+      --navy-mid: #143656;
+      --text-dark: #0c2338;
+      --text-muted: #5d7285;
+      --border-soft: #e1eaf3;
+      --shadow-card: 0 8px 24px rgba(9, 32, 53, 0.05);
+      --shadow-float: 0 14px 34px rgba(9, 32, 53, 0.12);
+      --radius-xl: 22px;
+      --radius-lg: 16px;
+      --radius-pill: 999px;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html { scroll-behavior: smooth; }
+    body {
+      font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+      background-color: var(--bg-page);
+      color: var(--text-dark);
+      line-height: 1.5;
+      overflow-x: hidden;
+    }
+    a { text-decoration: none; color: inherit; }
+    button { font-family: inherit; border: none; cursor: pointer; }
+    .container { max-width: 1180px; margin: 0 auto; padding: 0 24px; }
+
+    /* HERO & HEADER */
+    .hero-section {
+      position: relative;
+      background:
+        radial-gradient(circle at 68% 35%, rgba(255, 255, 255, 0.95) 0%, rgba(255, 255, 255, 0.4) 30%, transparent 60%),
+        linear-gradient(180deg, #b8cde2 0%, #d4e3f1 52%, #e8f0f7 100%);
+      overflow: hidden;
+    }
+
+    header { position: relative; z-index: 20; padding: 20px 0; }
+    .nav-bar { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+
+    .brand { display: flex; align-items: center; gap: 10px; color: var(--navy-deep); }
+    .brand-text { display: flex; flex-direction: column; line-height: 1.05; }
+    .brand-name { font-size: 0.95rem; font-weight: 700; letter-spacing: 0.08em; }
+    .brand-sub { font-size: 0.65rem; font-weight: 600; letter-spacing: 0.22em; color: var(--text-muted); text-align: center; }
+
+    .nav-pill {
+      display: flex; align-items: center; gap: 28px;
+      background: rgba(255, 255, 255, 0.88);
+      backdrop-filter: blur(10px);
+      padding: 10px 30px;
+      border-radius: var(--radius-pill);
+      box-shadow: 0 4px 18px rgba(9, 32, 53, 0.06);
+      font-size: 0.85rem; font-weight: 500;
+    }
+    .nav-pill a:hover { color: #2563eb; }
+
+    .nav-actions { display: flex; align-items: center; gap: 10px; }
+    .circle-btn {
+      width: 38px; height: 38px; border-radius: 50%;
+      background: rgba(255, 255, 255, 0.92);
+      display: grid; place-items: center; color: var(--navy-deep);
+      box-shadow: 0 4px 14px rgba(9, 32, 53, 0.07);
+    }
+    .cart-pill-btn {
+      display: flex; align-items: center; gap: 8px;
+      background: var(--navy-deep); color: #ffffff;
+      padding: 9px 18px; border-radius: var(--radius-pill);
+      font-size: 0.84rem; font-weight: 600;
+      box-shadow: 0 4px 14px rgba(9, 32, 53, 0.16);
+    }
+    .cart-badge {
+      background: rgba(255, 255, 255, 0.22);
+      padding: 1px 7px; border-radius: var(--radius-pill); font-size: 0.74rem;
+    }
+
+    .hero-grid {
+      position: relative; z-index: 5;
+      display: grid; grid-template-columns: 0.95fr 1.05fr;
+      align-items: center; gap: 24px; padding: 36px 0;
+    }
+    .hero-eyebrow { font-size: 0.88rem; font-weight: 500; color: var(--navy-deep); margin-bottom: 10px; }
+    .hero-title { font-size: clamp(2.5rem, 4.4vw, 3.6rem); line-height: 1.05; letter-spacing: -0.02em; color: var(--navy-deep); margin-bottom: 16px; }
+    .hero-title .light { display: block; font-weight: 400; }
+    .hero-title .heavy { display: block; font-weight: 800; }
+    .hero-desc { font-size: 0.98rem; color: #364f66; max-width: 380px; margin-bottom: 24px; }
+    .btn-navy {
+      display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+      background: var(--navy-deep); color: #ffffff; padding: 12px 24px;
+      border-radius: var(--radius-pill); font-size: 0.84rem; font-weight: 600;
+    }
+    .btn-navy:hover { background: var(--navy-mid); }
+    .hero-stage { display: flex; justify-content: center; align-items: flex-end; }
+
+    /* TRUST BAR */
+    .trust-strip { background: var(--navy-deep); color: #ffffff; padding: 15px 0; }
+    .trust-track { display: flex; justify-content: space-between; align-items: center; gap: 24px; flex-wrap: wrap; }
+    .trust-item { display: flex; align-items: center; gap: 9px; font-size: 0.82rem; font-weight: 500; color: #e6eff8; }
+    .trust-item svg { width: 16px; height: 16px; }
+
+    /* FEATURED CAROUSEL */
+    .section { padding: 68px 0; position: relative; }
+    .section-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; margin-bottom: 28px; }
+    .eyebrow { font-size: 0.82rem; font-weight: 500; color: var(--text-muted); margin-bottom: 4px; }
+    .mixed-heading { font-size: clamp(1.55rem, 2.6vw, 2.05rem); font-weight: 400; color: var(--navy-deep); letter-spacing: -0.015em; }
+    .mixed-heading strong { font-weight: 800; }
+
+    .carousel-outer { position: relative; }
+    .carousel-viewport { overflow-x: auto; scroll-behavior: smooth; scrollbar-width: none; padding: 6px 2px 14px; }
+    .carousel-viewport::-webkit-scrollbar { display: none; }
+    .product-track { display: grid; grid-auto-flow: column; grid-auto-columns: calc(25% - 15px); gap: 20px; }
+
+    .carousel-arrow {
+      position: absolute; top: 46%; transform: translateY(-50%);
+      width: 34px; height: 34px; border-radius: 50%;
+      background: var(--navy-deep); color: #ffffff;
+      display: grid; place-items: center; box-shadow: 0 6px 16px rgba(9, 32, 53, 0.22); z-index: 10;
+    }
+    .carousel-arrow.prev { left: -14px; }
+    .carousel-arrow.next { right: -14px; }
+
+    .product-card {
+      background: var(--bg-card); border-radius: var(--radius-lg); padding: 16px;
+      border: 1px solid var(--border-soft); box-shadow: var(--shadow-card);
+      display: flex; flex-direction: column; justify-content: space-between;
+    }
+    .card-badge-row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+    .card-badge { background: var(--navy-deep); color: #ffffff; font-size: 0.68rem; font-weight: 600; padding: 4px 10px; border-radius: var(--radius-pill); }
+    .stock-tag { font-size: 0.7rem; color: var(--text-muted); font-weight: 600; }
+    .card-visual { height: 160px; display: flex; align-items: center; justify-content: center; margin-bottom: 14px; }
+    .card-top-row { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 3px; }
+    .card-title { font-size: 0.94rem; font-weight: 700; color: var(--navy-deep); }
+    .card-price { font-size: 0.96rem; font-weight: 700; color: var(--navy-deep); }
+    .card-sub { font-size: 0.78rem; color: var(--text-muted); margin-bottom: 14px; }
+    .card-btn {
+      width: 100%; background: var(--navy-deep); color: #ffffff;
+      padding: 10px 14px; border-radius: var(--radius-pill);
+      font-size: 0.8rem; font-weight: 600; display: flex; align-items: center; justify-content: center; gap: 7px;
+    }
+    .card-btn:disabled { background: #9db0c2; cursor: not-allowed; }
+
+    /* WHY US */
+    .why-section { position: relative; padding: 42px 0 74px; }
+    .why-grid { display: grid; grid-template-columns: 0.85fr 1.15fr; gap: 44px; align-items: center; }
+    .why-heading { font-size: clamp(1.6rem, 2.5vw, 2rem); line-height: 1.18; color: var(--navy-deep); margin-bottom: 14px; }
+    .why-heading span { display: block; font-weight: 500; }
+    .why-heading strong { display: block; font-weight: 800; }
+    .why-copy { font-size: 0.88rem; color: var(--text-muted); max-width: 360px; line-height: 1.6; }
+    .pillars-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px; }
+    .pillar-card {
+      background: var(--bg-card); border: 1px solid var(--border-soft);
+      border-radius: var(--radius-lg); padding: 20px; display: flex; align-items: center; gap: 14px; box-shadow: var(--shadow-card);
+    }
+    .pillar-icon { width: 44px; height: 44px; border-radius: 12px; background: #eef4fa; color: var(--navy-deep); display: grid; place-items: center; flex-shrink: 0; }
+    .pillar-card h3 { font-size: 0.9rem; font-weight: 700; margin-bottom: 2px; }
+    .pillar-card p { font-size: 0.78rem; color: var(--text-muted); }
+
+    /* DARK BANNER */
+    .banner-wrap { padding-bottom: 70px; }
+    .dark-banner {
+      position: relative;
+      background: radial-gradient(circle at 22% 50%, #1c476d 0%, #0a2238 55%, #061524 100%);
+      border-radius: var(--radius-xl); padding: 42px 52px; color: #ffffff;
+      display: grid; grid-template-columns: 1fr 1fr; align-items: center; gap: 36px; overflow: hidden; box-shadow: var(--shadow-float);
+    }
+    .banner-eyebrow { font-size: 0.82rem; color: #a7c0d8; margin-bottom: 8px; }
+    .banner-title { font-size: clamp(1.7rem, 2.8vw, 2.2rem); line-height: 1.15; margin-bottom: 12px; }
+    .banner-title span { display: block; font-weight: 500; }
+    .banner-title strong { display: block; font-weight: 800; }
+    .banner-desc { font-size: 0.88rem; color: #c9daea; max-width: 390px; margin-bottom: 22px; }
+    .btn-white { display: inline-block; background: #ffffff; color: var(--navy-deep); padding: 11px 22px; border-radius: var(--radius-pill); font-size: 0.82rem; font-weight: 700; }
+
+    /* FAQ */
+    .faq-section { padding-bottom: 80px; }
+    .faq-container { background: var(--bg-card); border-radius: var(--radius-xl); padding: 40px; border: 1px solid var(--border-soft); box-shadow: var(--shadow-card); }
+    .faq-container .mixed-heading { margin-bottom: 24px; }
+    .faq-list { display: flex; flex-direction: column; gap: 12px; }
+    .faq-item { border: 1px solid var(--border-soft); border-radius: 12px; background: #fbfdff; }
+    .faq-trigger { width: 100%; background: transparent; padding: 17px 20px; display: flex; justify-content: space-between; align-items: center; text-align: left; font-size: 0.9rem; font-weight: 600; color: var(--navy-deep); }
+    .faq-plus { width: 22px; height: 22px; border-radius: 50%; background: var(--navy-deep); color: #ffffff; display: grid; place-items: center; font-size: 0.95rem; font-weight: 700; }
+    .faq-body { display: none; padding: 0 20px 18px; font-size: 0.86rem; color: var(--text-muted); }
+    .faq-item.open .faq-body { display: block; }
+
+    /* FOOTER */
+    footer { background: var(--navy-deep); color: #b9cbe0; padding: 48px 0 24px; }
+    .footer-grid { display: grid; grid-template-columns: 1.4fr 1fr 1fr 1fr; gap: 32px; margin-bottom: 32px; }
+    .footer-col h4 { color: #ffffff; font-size: 0.9rem; margin-bottom: 12px; }
+    .footer-col ul { list-style: none; display: flex; flex-direction: column; gap: 8px; font-size: 0.83rem; }
+    .footer-bottom { border-top: 1px solid rgba(255,255,255,0.12); padding-top: 18px; display: flex; justify-content: space-between; font-size: 0.8rem; color: #8fa9c4; }
+
+    /* DRAWER & MODAL */
+    .overlay { position: fixed; inset: 0; background: rgba(9, 32, 53, 0.45); backdrop-filter: blur(3px); display: none; z-index: 100; }
+    .overlay.active { display: block; }
+
+    .cart-drawer {
+      position: fixed; top: 0; right: -430px; width: min(410px, 100vw); height: 100vh;
+      background: #ffffff; z-index: 110; padding: 24px;
+      display: flex; flex-direction: column; justify-content: space-between;
+      box-shadow: -10px 0 30px rgba(9, 32, 53, 0.15); transition: right 0.25s ease;
+    }
+    .cart-drawer.active { right: 0; }
+    .drawer-head { display: flex; justify-content: space-between; align-items: center; padding-bottom: 14px; border-bottom: 1px solid var(--border-soft); }
+    .cart-items { flex: 1; overflow-y: auto; padding: 14px 0; display: flex; flex-direction: column; gap: 10px; }
+    .cart-item-row { display: flex; justify-content: space-between; align-items: center; padding: 10px 12px; background: #f5f9fd; border-radius: 10px; font-size: 0.85rem; }
+
+    .checkout-form { border-top: 1px solid var(--border-soft); padding-top: 14px; display: flex; flex-direction: column; gap: 8px; }
+    .input-field { width: 100%; padding: 9px 12px; border: 1px solid #cbd9e8; border-radius: 10px; font-family: inherit; font-size: 0.84rem; }
+    .cart-total-row { display: flex; justify-content: space-between; font-weight: 700; margin: 6px 0; }
+    .form-msg { font-size: 0.8rem; border-radius: 8px; padding: 8px 10px; display: none; }
+    .form-msg.error { display: block; background: #fdecec; color: #a12020; }
+    .form-msg.success { display: block; background: #e6f7ee; color: #166534; }
+
+    .search-modal {
+      position: fixed; top: 18%; left: 50%; transform: translateX(-50%);
+      width: min(520px, 92vw); background: #ffffff; border-radius: var(--radius-lg);
+      padding: 22px; z-index: 120; box-shadow: var(--shadow-float); display: none;
+    }
+    .search-modal.active { display: block; }
+    .search-results { margin-top: 12px; display: flex; flex-direction: column; gap: 8px; max-height: 240px; overflow-y: auto; }
+
+    @media (max-width: 1024px) {
+      .product-track { grid-auto-columns: calc(33.333% - 14px); }
+      .why-grid, .dark-banner { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 780px) {
+      .nav-pill { display: none; }
+      .hero-grid { grid-template-columns: 1fr; text-align: center; }
+      .hero-desc { margin: 0 auto 24px; }
+      .product-track { grid-auto-columns: calc(50% - 10px); }
+      .pillars-grid, .footer-grid { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 520px) {
+      .product-track { grid-auto-columns: 82%; }
+    }
+  </style>
+</head>
+<body>
+
+  <div class="hero-section">
+    <header>
+      <div class="container nav-bar">
+        <a href="#" class="brand">
+          <svg width="34" height="34" viewBox="0 0 36 36" fill="none">
+            <path d="M9 9L27 27M27 9L9 27" stroke="#092035" stroke-width="2.4" stroke-linecap="round"/>
+            <circle cx="9" cy="9" r="3" fill="#EDF3F9" stroke="#092035" stroke-width="2"/>
+            <circle cx="27" cy="9" r="3" fill="#EDF3F9" stroke="#092035" stroke-width="2"/>
+            <circle cx="9" cy="27" r="3" fill="#EDF3F9" stroke="#092035" stroke-width="2"/>
+            <circle cx="27" cy="27" r="3" fill="#EDF3F9" stroke="#092035" stroke-width="2"/>
+          </svg>
+          <div class="brand-text">
+            <span class="brand-name">APEX</span>
+            <span class="brand-sub">—PROTEIN—</span>
+          </div>
+        </a>
+
+        <nav class="nav-pill">
+          <a href="#">Home</a>
+          <a href="#products">Products</a>
+          <a href="#about">About</a>
+          <a href="#faq">FAQ</a>
+          <a href="/admin" style="font-weight:700;">Admin</a>
+        </nav>
+
+        <div class="nav-actions">
+          <button class="circle-btn" id="openSearchBtn" aria-label="Search">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+          </button>
+          <a href="/admin" class="circle-btn" title="Admin Dashboard" aria-label="Admin Dashboard">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="8" r="4"/><path d="M5 20c1.5-3.5 4-5 7-5s5.5 1.5 7 5"/></svg>
+          </a>
+          <button class="cart-pill-btn" id="openCartBtn">
+            <span>Cart</span>
+            <span class="cart-badge" id="cartBadge">0</span>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <div class="container hero-grid">
+      <div>
+        <div class="hero-eyebrow">Train Today</div>
+        <h1 class="hero-title">
+          <span class="light">A Stronger</span>
+          <span class="heavy">Tomorrow</span>
+        </h1>
+        <p class="hero-desc">Premium gym protein shakes crafted for faster muscle recovery and clean daily performance.</p>
+        <a href="#products" class="btn-navy">Shop the Catalog</a>
+      </div>
+
+      <div class="hero-stage">
+        <svg viewBox="0 0 480 300" width="100%" style="max-width:460px;">
+          <defs>
+            <linearGradient id="pedestal" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="#f7fbff"/><stop offset="100%" stop-color="#c3d4e5"/>
+            </linearGradient>
+            <linearGradient id="glassBody" x1="0" y1="0" x2="1" y2="0">
+              <stop offset="0%" stop-color="#dce7f2"/><stop offset="30%" stop-color="#ffffff"/><stop offset="100%" stop-color="#b8cadb"/>
+            </linearGradient>
+          </defs>
+          <path d="M55 270 L165 260 L185 300 L40 300 Z" fill="url(#pedestal)"/>
+          <path d="M165 235 L315 235 L335 300 L145 300 Z" fill="url(#pedestal)"/>
+          <path d="M315 262 L425 272 L440 300 L300 300 Z" fill="url(#pedestal)"/>
+          <g transform="translate(65, 78) rotate(-8 50 100)">
+            <rect x="26" y="0" width="48" height="24" rx="4" fill="#143d66"/>
+            <rect x="14" y="24" width="72" height="162" rx="14" fill="url(#glassBody)" stroke="#b3c4d4"/>
+            <rect x="18" y="65" width="64" height="92" rx="4" fill="#ffffff"/>
+            <text x="50" y="96" text-anchor="middle" font-size="7" font-weight="700" fill="#5d7285">APEX PROTEIN</text>
+            <text x="50" y="118" text-anchor="middle" font-size="11" font-weight="800" fill="#092035">CASEIN</text>
+            <text x="50" y="132" text-anchor="middle" font-size="8" font-weight="600" fill="#5d7285">24g Protein</text>
+          </g>
+          <g transform="translate(310, 82) rotate(8 50 100)">
+            <rect x="26" y="0" width="48" height="24" rx="4" fill="#7a8996"/>
+            <rect x="14" y="24" width="72" height="162" rx="14" fill="url(#glassBody)" stroke="#b3c4d4"/>
+            <rect x="18" y="65" width="64" height="92" rx="4" fill="#ffffff"/>
+            <text x="50" y="96" text-anchor="middle" font-size="7" font-weight="700" fill="#5d7285">APEX PROTEIN</text>
+            <text x="50" y="118" text-anchor="middle" font-size="11" font-weight="800" fill="#092035">VEGAN</text>
+            <text x="50" y="132" text-anchor="middle" font-size="8" font-weight="600" fill="#5d7285">22g Protein</text>
+          </g>
+          <g transform="translate(178, 22)">
+            <rect x="31" y="0" width="62" height="30" rx="5" fill="#9fb0c0"/>
+            <rect x="14" y="30" width="96" height="196" rx="18" fill="url(#glassBody)" stroke="#b3c4d4"/>
+            <rect x="20" y="75" width="84" height="114" rx="6" fill="#ffffff"/>
+            <text x="62" y="116" text-anchor="middle" font-size="8" font-weight="700" fill="#5d7285">APEX PROTEIN</text>
+            <text x="62" y="140" text-anchor="middle" font-size="14" font-weight="800" fill="#092035">WHEY ISO</text>
+            <text x="62" y="156" text-anchor="middle" font-size="9.5" font-weight="600" fill="#5d7285">30g Protein</text>
+          </g>
+        </svg>
+      </div>
+    </div>
+  </div>
+
+  <div class="trust-strip">
+    <div class="container trust-track">
+      <div class="trust-item"><span>&#10004; Verified Quality</span></div>
+      <div class="trust-item"><span>&#127760; Fast Tracked Delivery</span></div>
+      <div class="trust-item"><span>&#9889; 30g Isolate Per Bottle</span></div>
+      <div class="trust-item"><span>&#128203; Lab-Tested Macros</span></div>
+    </div>
+  </div>
+
+  <section class="section container" id="products">
+    <div class="section-head">
+      <div>
+        <div class="eyebrow">Featured Products</div>
+        <h2 class="mixed-heading">Our Most Popular <strong>Shakes</strong></h2>
+      </div>
+      <a href="#products" class="btn-navy">All Formulas</a>
+    </div>
+
+    <div class="carousel-outer">
+      <button class="carousel-arrow prev" id="prevBtn">&#8592;</button>
+      <button class="carousel-arrow next" id="nextBtn">&#8594;</button>
+      <div class="carousel-viewport" id="carouselViewport">
+        <div class="product-track" id="productTrack"></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="why-section container" id="about">
+    <div class="why-grid">
+      <div>
+        <div class="eyebrow">Why Apex Protein</div>
+        <h2 class="why-heading"><span>Built On Science.</span><strong>Backed By Results.</strong></h2>
+        <p class="why-copy">We craft ultra-clean gym protein shakes for athletes and everyday lifters—cold-filtered for smooth mixability and verified for macro accuracy.</p>
+      </div>
+      <div class="pillars-grid">
+        <div class="pillar-card"><div class="pillar-icon">99%</div><div><h3>Pure Isolate</h3><p>Third-party macro tested</p></div></div>
+        <div class="pillar-card"><div class="pillar-icon">&#9733;</div><div><h3>Quality Sourcing</h3><p>Grass-fed &amp; clean plant farms</p></div></div>
+        <div class="pillar-card"><div class="pillar-icon">&#128196;</div><div><h3>Full Transparency</h3><p>Amino profile on every bottle</p></div></div>
+        <div class="pillar-card"><div class="pillar-icon">&#9889;</div><div><h3>Fast Delivery</h3><p>Direct to your home or gym</p></div></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="container banner-wrap">
+    <div class="dark-banner">
+      <div style="text-align:center;font-weight:700;font-size:1.1rem;color:#c5daee;background:rgba(255,255,255,0.06);padding:54px 20px;border-radius:16px;border:1px solid rgba(255,255,255,0.14);">
+        BATCH LAB VERIFIED &bull; ZERO AMINO SPIKING
+      </div>
+      <div>
+        <div class="banner-eyebrow">Train with confidence</div>
+        <h2 class="banner-title"><span>Real Macros.</span><strong>Real Results.</strong></h2>
+        <p class="banner-desc">Every batch includes third-party lab testing for protein purity, zero added sugar, and clean athletic performance.</p>
+        <a href="#faq" class="btn-white">Learn About Our Testing</a>
+      </div>
+    </div>
+  </section>
+
+  <section class="container faq-section" id="faq">
+    <div class="faq-container">
+      <h2 class="mixed-heading">Frequently <strong>Asked Questions</strong></h2>
+      <div class="faq-list">
+        <div class="faq-item">
+          <button class="faq-trigger"><span>How much protein is in each shake?</span><span class="faq-plus">+</span></button>
+          <div class="faq-body">Our Whey Isolate shakes deliver 30g of fast-absorbing protein with only 140 calories and 0g added sugar.</div>
+        </div>
+        <div class="faq-item">
+          <button class="faq-trigger"><span>Are your shakes suitable for lactose sensitivity?</span><span class="faq-plus">+</span></button>
+          <div class="faq-body">Yes. Our Whey Isolate removes 99% of lactose, and our Plant line is 100% dairy-free.</div>
+        </div>
+        <div class="faq-item">
+          <button class="faq-trigger"><span>How long does delivery take?</span><span class="faq-plus">+</span></button>
+          <div class="faq-body">Orders are processed the same day and typically arrive within 1–3 business days.</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <footer>
+    <div class="container">
+      <div class="footer-grid">
+        <div><strong style="color:#fff;">APEX PROTEIN</strong><p style="font-size:0.84rem;margin-top:10px;color:#8fa9c4;">High-protein gym shakes built for strength and recovery.</p></div>
+        <div class="footer-col"><h4>Shop</h4><ul><li><a href="#products">Whey Isolate</a></li><li><a href="#products">Plant Shakes</a></li><li><a href="#products">Casein Night</a></li></ul></div>
+        <div class="footer-col"><h4>Support</h4><ul><li><a href="#faq">FAQs</a></li><li><a href="/admin">Admin Portal</a></li></ul></div>
+        <div class="footer-col"><h4>Company</h4><ul><li><a href="#about">Our Science</a></li><li><a href="#">Privacy Policy</a></li></ul></div>
+      </div>
+      <div class="footer-bottom">
+        <span>&copy; 2026 Apex Protein.</span>
+        <span>Full-Stack Node + SQLite Store</span>
+      </div>
+    </div>
+  </footer>
+
+  <!-- OVERLAY, CART & CHECKOUT DRAWER, SEARCH MODAL -->
+  <div class="overlay" id="overlay"></div>
+
+  <aside class="cart-drawer" id="cartDrawer">
+    <div style="display:flex;flex-direction:column;min-height:0;flex:1;">
+      <div class="drawer-head">
+        <h3>Your Shake Cart</h3>
+        <button class="circle-btn" id="closeCartBtn">&times;</button>
+      </div>
+      <div class="cart-items" id="cartItems"></div>
+    </div>
+
+    <form class="checkout-form" id="checkoutForm">
+      <div class="cart-total-row">
+        <span>Total</span>
+        <span id="cartTotal">$0.00</span>
+      </div>
+      <input type="text" class="input-field" id="custName" placeholder="Full Name" required />
+      <input type="email" class="input-field" id="custEmail" placeholder="Email Address" required />
+      <input type="tel" class="input-field" id="custPhone" placeholder="Phone Number" required />
+      <input type="text" class="input-field" id="custAddress" placeholder="Delivery Address / Gym Location" required />
+      <div class="form-msg" id="checkoutMsg"></div>
+      <button type="submit" class="btn-navy" id="checkoutBtn" style="width:100%;">Place Order</button>
+    </form>
+  </aside>
+
+  <div class="search-modal" id="searchModal">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+      <strong>Search Shakes</strong>
+      <button class="circle-btn" id="closeSearchBtn">&times;</button>
+    </div>
+    <input type="text" class="input-field" id="searchInput" placeholder="Search by flavor or type..." />
+    <div class="search-results" id="searchResults"></div>
+  </div>
+
+  <script>
+    let products = [];
+    const cart = [];
+
+    function escapeHtml(str) {
+      return String(str).replace(/[&<>"']/g, m => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]));
+    }
+
+    function makeBottleSVG(p) {
+      return `
+        <svg viewBox="0 0 120 150" width="106" height="138">
+          <rect x="38" y="6" width="44" height="18" rx="4" fill="${escapeHtml(p.cap_color)}"/>
+          <rect x="24" y="24" width="72" height="118" rx="14" fill="#eef4fa" stroke="#c2d2e2"/>
+          <rect x="28" y="54" width="64" height="68" rx="4" fill="#ffffff"/>
+          <text x="60" y="80" text-anchor="middle" font-size="6.5" font-weight="700" fill="#5d7285">APEX PROTEIN</text>
+          <text x="60" y="98" text-anchor="middle" font-size="10.5" font-weight="800" fill="#092035">${escapeHtml(p.label)}</text>
+          <text x="60" y="112" text-anchor="middle" font-size="7" font-weight="600" fill="#5d7285">${escapeHtml(p.badge)}</text>
+        </svg>
+      `;
+    }
+
+    async function loadProducts() {
+      const res = await fetch("/api/products");
+      products = await res.json();
+      renderProducts();
+    }
+
+    function renderProducts() {
+      const track = document.getElementById("productTrack");
+      track.innerHTML = products.map(p => `
+        <article class="product-card">
+          <div class="card-badge-row">
+            <span class="card-badge">${escapeHtml(p.badge)}</span>
+            <span class="stock-tag">${p.stock > 0 ? `${p.stock} in stock` : "Sold Out"}</span>
+          </div>
+          <div class="card-visual">${makeBottleSVG(p)}</div>
+          <div>
+            <div class="card-top-row">
+              <span class="card-title">${escapeHtml(p.name)}</span>
+              <span class="card-price">$${Number(p.price).toFixed(2)}</span>
+            </div>
+            <div class="card-sub">${escapeHtml(p.sub)}</div>
+            <button class="card-btn" ${p.stock <= 0 ? "disabled" : ""} onclick="addToCart(${p.id}, this)">
+              ${p.stock <= 0 ? "Out of Stock" : "Add to cart"}
+            </button>
+          </div>
+        </article>
+      `).join("");
+    }
+
+    window.addToCart = function(productId, btn) {
+      const prod = products.find(p => p.id === productId);
+      if (!prod || prod.stock <= 0) return;
+
+      const existing = cart.find(i => i.productId === productId);
+      if (existing) {
+        if (existing.qty >= prod.stock) {
+          alert(`Only ${prod.stock} packs of ${prod.name} available.`);
+          return;
+        }
+        existing.qty += 1;
+      } else {
+        cart.push({ productId: prod.id, name: prod.name, price: prod.price, qty: 1 });
+      }
+      renderCart();
+
+      if (btn) {
+        btn.textContent = "Added!";
+        setTimeout(() => { btn.textContent = "Add to cart"; }, 800);
+      }
+    };
+
+    window.removeFromCart = function(productId) {
+      const idx = cart.findIndex(i => i.productId === productId);
+      if (idx > -1) cart.splice(idx, 1);
+      renderCart();
+    };
+
+    function renderCart() {
+      const totalQty = cart.reduce((s, i) => s + i.qty, 0);
+      const totalPrice = cart.reduce((s, i) => s + i.qty * i.price, 0);
+      document.getElementById("cartBadge").textContent = totalQty;
+      document.getElementById("cartTotal").textContent = `$${totalPrice.toFixed(2)}`;
+
+      const el = document.getElementById("cartItems");
+      if (cart.length === 0) {
+        el.innerHTML = `<p style="color:#5d7285;font-size:0.86rem;">Your cart is empty.</p>`;
+        return;
+      }
+      el.innerHTML = cart.map(i => `
+        <div class="cart-item-row">
+          <div>
+            <strong>${escapeHtml(i.name)}</strong><br/>
+            <span style="color:#5d7285;font-size:0.78rem;">Qty: ${i.qty} &times; $${Number(i.price).toFixed(2)}</span>
+          </div>
+          <div style="display:flex;align-items:center;gap:10px;">
+            <strong>$${(i.qty * i.price).toFixed(2)}</strong>
+            <button onclick="removeFromCart(${i.productId})" style="background:none;color:#8a9eb2;font-size:1.1rem;">&times;</button>
+          </div>
+        </div>
+      `).join("");
+    }
+
+    // Checkout submission -> POST /api/orders
+    document.getElementById("checkoutForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const msgEl = document.getElementById("checkoutMsg");
+      msgEl.className = "form-msg";
+
+      if (cart.length === 0) {
+        msgEl.textContent = "Add at least one shake to your cart first.";
+        msgEl.classList.add("error");
+        return;
+      }
+
+      const payload = {
+        customerName: document.getElementById("custName").value,
+        customerEmail: document.getElementById("custEmail").value,
+        customerPhone: document.getElementById("custPhone").value,
+        shippingAddress: document.getElementById("custAddress").value,
+        items: cart.map(i => ({ productId: i.productId, qty: i.qty }))
+      };
+
+      const btn = document.getElementById("checkoutBtn");
+      btn.disabled = true;
+      btn.textContent = "Processing...";
+
+      try {
+        const res = await fetch("/api/orders", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Order failed.");
+
+        cart.length = 0;
+        renderCart();
+        e.target.reset();
+        msgEl.textContent = `Order #${data.orderId} confirmed! Total: $${data.totalAmount.toFixed(2)}`;
+        msgEl.classList.add("success");
+        await loadProducts();
+      } catch (err) {
+        msgEl.textContent = err.message;
+        msgEl.classList.add("error");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Place Order";
+      }
+    });
+
+    // Carousel & Modals
+    const viewport = document.getElementById("carouselViewport");
+    document.getElementById("nextBtn").addEventListener("click", () => viewport.scrollBy({ left: 300, behavior: "smooth" }));
+    document.getElementById("prevBtn").addEventListener("click", () => viewport.scrollBy({ left: -300, behavior: "smooth" }));
+
+    const overlay = document.getElementById("overlay");
+    const cartDrawer = document.getElementById("cartDrawer");
+    const searchModal = document.getElementById("searchModal");
+
+    function closeAll() {
+      overlay.classList.remove("active");
+      cartDrawer.classList.remove("active");
+      searchModal.classList.remove("active");
+    }
+
+    document.getElementById("openCartBtn").addEventListener("click", () => {
+      overlay.classList.add("active");
+      cartDrawer.classList.add("active");
+      document.getElementById("checkoutMsg").className = "form-msg";
+    });
+    document.getElementById("closeCartBtn").addEventListener("click", closeAll);
+    document.getElementById("openSearchBtn").addEventListener("click", () => {
+      overlay.classList.add("active");
+      searchModal.classList.add("active");
+      renderSearch("");
+    });
+    document.getElementById("closeSearchBtn").addEventListener("click", closeAll);
+    overlay.addEventListener("click", closeAll);
+
+    async function renderSearch(q) {
+      const res = await fetch(`/api/products?q=${encodeURIComponent(q)}`);
+      const matches = await res.json();
+      document.getElementById("searchResults").innerHTML = matches.map(p => `
+        <div class="cart-item-row">
+          <div><strong>${escapeHtml(p.name)}</strong><div style="font-size:0.78rem;color:#5d7285;">${escapeHtml(p.sub)} &bull; $${Number(p.price).toFixed(2)}</div></div>
+          <button class="btn-navy" style="padding:7px 14px;font-size:0.76rem;" onclick="addToCart(${p.id}); closeAll();">Add</button>
+        </div>
+      `).join("") || `<p style="font-size:0.84rem;color:#5d7285;">No shakes found.</p>`;
+    }
+    document.getElementById("searchInput").addEventListener("input", e => renderSearch(e.target.value));
+
+    document.querySelectorAll(".faq-trigger").forEach(btn => {
+      btn.addEventListener("click", () => {
+        const item = btn.parentElement;
+        const isOpen = item.classList.toggle("open");
+        btn.querySelector(".faq-plus").textContent = isOpen ? "−" : "+";
+      });
+    });
+
+    loadProducts();
+    renderCart();
+  </script>
+</body>
+</html>
+```
+
+---
+
+### 5. `public/admin.html` (Admin Dashboard)
+
+```html
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Apex Protein — Admin Dashboard</title>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg-page: #edf3f9;
+      --navy-deep: #092035;
+      --navy-mid: #143656;
+      --text-dark: #0c2338;
+      --text-muted: #5d7285;
+      --border-soft: #dce6f0;
+      --radius-lg: 16px;
+      --radius-pill: 999px;
+      --shadow-card: 0 8px 24px rgba(9, 32, 53, 0.06);
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: "Plus Jakarta Sans", sans-serif; background: var(--bg-page); color: var(--text-dark); }
+    button { font-family: inherit; cursor: pointer; border: none; }
+
+    /* LOGIN SCREEN */
+    .login-wrap { min-height: 100vh; display: grid; place-items: center; padding: 24px; }
+    .login-card {
+      width: min(400px, 100%); background: #ffffff; border-radius: 20px; padding: 34px;
+      box-shadow: var(--shadow-card); border: 1px solid var(--border-soft);
+    }
+    .login-card h1 { font-size: 1.5rem; margin-bottom: 6px; color: var(--navy-deep); }
+    .login-card p { font-size: 0.85rem; color: var(--text-muted); margin-bottom: 22px; }
+    .field { margin-bottom: 14px; }
+    .field label { display: block; font-size: 0.8rem; font-weight: 600; margin-bottom: 5px; }
+    .input {
+      width: 100%; padding: 10px 14px; border-radius: 10px; border: 1px solid #cbd9e8;
+      font-family: inherit; font-size: 0.88rem; outline: none;
+    }
+    .btn-navy {
+      background: var(--navy-deep); color: #ffffff; padding: 10px 20px;
+      border-radius: var(--radius-pill); font-weight: 600; font-size: 0.84rem;
+    }
+    .btn-navy:hover { background: var(--navy-mid); }
+    .btn-outline {
+      background: #ffffff; color: var(--navy-deep); border: 1px solid var(--border-soft);
+      padding: 8px 16px; border-radius: var(--radius-pill); font-weight: 600; font-size: 0.82rem;
+    }
+    .btn-danger {
+      background: #fee2e2; color: #991b1b; padding: 6px 12px;
+      border-radius: var(--radius-pill); font-size: 0.76rem; font-weight: 600;
+    }
+
+    /* DASHBOARD SHELL */
+    .topbar {
+      background: var(--navy-deep); color: #ffffff; padding: 16px 28px;
+      display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;
+    }
+    .topbar-brand { font-weight: 800; letter-spacing: 0.06em; font-size: 1rem; }
+    .topbar-actions { display: flex; align-items: center; gap: 10px; }
+
+    .container { max-width: 1200px; margin: 28px auto; padding: 0 24px; }
+
+    .stats-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; margin-bottom: 28px; }
+    .stat-card {
+      background: #ffffff; border: 1px solid var(--border-soft); border-radius: var(--radius-lg);
+      padding: 20px; box-shadow: var(--shadow-card);
+    }
+    .stat-label { font-size: 0.78rem; color: var(--text-muted); font-weight: 600; margin-bottom: 6px; }
+    .stat-value { font-size: 1.75rem; font-weight: 800; color: var(--navy-deep); }
+
+    .tabs { display: flex; gap: 10px; margin-bottom: 20px; }
+    .tab-btn {
+      padding: 9px 20px; border-radius: var(--radius-pill); font-weight: 600; font-size: 0.85rem;
+      background: #ffffff; color: var(--text-muted); border: 1px solid var(--border-soft);
+    }
+    .tab-btn.active { background: var(--navy-deep); color: #ffffff; border-color: var(--navy-deep); }
+
+    .panel {
+      background: #ffffff; border-radius: var(--radius-lg); border: 1px solid var(--border-soft);
+      padding: 24px; box-shadow: var(--shadow-card);
+    }
+    .panel-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 18px; flex-wrap: wrap; gap: 12px; }
+
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.86rem; }
+    th, td { text-align: left; padding: 12px 10px; border-bottom: 1px solid var(--border-soft); vertical-align: middle; }
+    th { font-size: 0.76rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted); }
+
+    .status-select {
+      padding: 6px 10px; border-radius: 8px; border: 1px solid #cbd9e8;
+      font-family: inherit; font-size: 0.8rem; font-weight: 600; background: #f8fbff;
+    }
+
+    /* MODAL */
+    .modal-bg {
+      position: fixed; inset: 0; background: rgba(9, 32, 53, 0.5);
+      display: none; place-items: center; padding: 20px; z-index: 50;
+    }
+    .modal-bg.active { display: grid; }
+    .modal-card {
+      width: min(460px, 100%); background: #ffffff; border-radius: 18px; padding: 26px;
+      box-shadow: 0 20px 40px rgba(9, 32, 53, 0.2);
+    }
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .error-msg { color: #b91c1c; font-size: 0.82rem; margin-bottom: 10px; display: none; }
+
+    @media (max-width: 900px) { .stats-grid { grid-template-columns: repeat(2, 1fr); } }
+    @media (max-width: 520px) { .stats-grid, .grid-2 { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+
+  <!-- LOGIN VIEW -->
+  <div class="login-wrap" id="loginView">
+    <form class="login-card" id="loginForm">
+      <h1>Admin Sign In</h1>
+      <p>Sign in to manage protein shakes, stock, and customer orders. (Default: <strong>admin</strong> / <strong>admin123</strong>)</p>
+      <div class="error-msg" id="loginErr"></div>
+      <div class="field">
+        <label>Username</label>
+        <input type="text" class="input" id="loginUser" value="admin" required />
+      </div>
+      <div class="field">
+        <label>Password</label>
+        <input type="password" class="input" id="loginPass" required />
+      </div>
+      <button type="submit" class="btn-navy" style="width:100%;">Sign In</button>
+      <div style="text-align:center;margin-top:14px;">
+        <a href="/" style="font-size:0.82rem;color:#5d7285;text-decoration:none;">&larr; Back to Storefront</a>
+      </div>
+    </form>
+  </div>
+
+  <!-- DASHBOARD VIEW -->
+  <div id="dashboardView" style="display:none;">
+    <header class="topbar">
+      <div class="topbar-brand">APEX PROTEIN &bull; ADMIN</div>
+      <div class="topbar-actions">
+        <a href="/" class="btn-outline" style="text-decoration:none;">View Storefront</a>
+        <button class="btn-outline" id="logoutBtn">Logout</button>
+      </div>
+    </header>
+
+    <main class="container">
+      <div class="stats-grid">
+        <div class="stat-card"><div class="stat-label">Total Revenue</div><div class="stat-value" id="statRevenue">$0.00</div></div>
+        <div class="stat-card"><div class="stat-label">Total Orders</div><div class="stat-value" id="statOrders">0</div></div>
+        <div class="stat-card"><div class="stat-label">Pending Orders</div><div class="stat-value" id="statPending">0</div></div>
+        <div class="stat-card"><div class="stat-label">Active Shakes (Low Stock)</div><div class="stat-value" id="statProducts">0</div></div>
+      </div>
+
+      <div class="tabs">
+        <button class="tab-btn active" data-tab="productsTab">Products Inventory</button>
+        <button class="tab-btn" data-tab="ordersTab">Customer Orders</button>
+      </div>
+
+      <!-- PRODUCTS TAB -->
+      <section class="panel" id="productsTab">
+        <div class="panel-head">
+          <h2>Protein Shakes</h2>
+          <button class="btn-navy" id="addProductBtn">+ Add New Shake</button>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Flavor / Name</th>
+                <th>Badge</th>
+                <th>Subtitle</th>
+                <th>Bottle Label</th>
+                <th>Price</th>
+                <th>Stock</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="productsBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- ORDERS TAB -->
+      <section class="panel" id="ordersTab" style="display:none;">
+        <div class="panel-head">
+          <h2>Customer Orders</h2>
+          <button class="btn-outline" id="refreshOrdersBtn">Refresh Orders</button>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Order #</th>
+                <th>Customer</th>
+                <th>Items</th>
+                <th>Total</th>
+                <th>Date</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody id="ordersBody"></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- ADD / EDIT PRODUCT MODAL -->
+  <div class="modal-bg" id="productModal">
+    <form class="modal-card" id="productForm">
+      <h2 id="modalTitle" style="margin-bottom:16px;">Add New Shake</h2>
+      <input type="hidden" id="prodId" />
+      <div class="field"><label>Shake Name / Flavor</label><input type="text" class="input" id="prodName" placeholder="e.g. Strawberry Cream" required /></div>
+      <div class="grid-2">
+        <div class="field"><label>Badge</label><input type="text" class="input" id="prodBadge" placeholder="e.g. 30g Protein" required /></div>
+        <div class="field"><label>Bottle Label</label><input type="text" class="input" id="prodLabel" placeholder="e.g. BERRY" required /></div>
+      </div>
+      <div class="field"><label>Subtitle / Formula</label><input type="text" class="input" id="prodSub" placeholder="e.g. Whey Isolate Recovery" required /></div>
+      <div class="grid-2">
+        <div class="field"><label>Price ($)</label><input type="number" step="0.01" min="1" class="input" id="prodPrice" required /></div>
+        <div class="field"><label>Stock Qty</label><input type="number" min="0" class="input" id="prodStock" required /></div>
+      </div>
+      <div class="field"><label>Cap Accent Color</label><input type="color" class="input" id="prodColor" value="#143d66" style="height:40px;padding:4px;" /></div>
+      <div class="error-msg" id="prodErr"></div>
+      <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:12px;">
+        <button type="button" class="btn-outline" id="cancelModalBtn">Cancel</button>
+        <button type="submit" class="btn-navy">Save Product</button>
+      </div>
+    </form>
+  </div>
+
+  <script>
+    let token = localStorage.getItem("apex_admin_token");
+    let allProducts = [];
+
+    function esc(s) {
+      return String(s).replace(/[&<>"']/g, m => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]));
+    }
+
+    async function apiFetch(url, options = {}) {
+      const headers = { "Content-Type": "application/json", ...(options.headers || {}) };
+      if (token) headers.Authorization = `Bearer ${token}`;
+      const res = await fetch(url, { ...options, headers });
+      if (res.status === 401) {
+        logout();
+        throw new Error("Session expired. Please sign in again.");
+      }
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Request failed");
+      return data;
+    }
+
+    function showDashboard() {
+      document.getElementById("loginView").style.display = "none";
+      document.getElementById("dashboardView").style.display = "block";
+      loadDashboard();
+    }
+
+    function logout() {
+      token = null;
+      localStorage.removeItem("apex_admin_token");
+      document.getElementById("dashboardView").style.display = "none";
+      document.getElementById("loginView").style.display = "grid";
+    }
+
+    document.getElementById("loginForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const errEl = document.getElementById("loginErr");
+      errEl.style.display = "none";
+      try {
+        const res = await fetch("/api/auth/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            username: document.getElementById("loginUser").value,
+            password: document.getElementById("loginPass").value
+          })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Login failed");
+        token = data.token;
+        localStorage.setItem("apex_admin_token", token);
+        showDashboard();
+      } catch (err) {
+        errEl.textContent = err.message;
+        errEl.style.display = "block";
+      }
+    });
+
+    document.getElementById("logoutBtn").addEventListener("click", logout);
+
+    // Tabs
+    document.querySelectorAll(".tab-btn").forEach(btn => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+        btn.classList.add("active");
+        document.getElementById("productsTab").style.display = btn.dataset.tab === "productsTab" ? "block" : "none";
+        document.getElementById("ordersTab").style.display = btn.dataset.tab === "ordersTab" ? "block" : "none";
+      });
+    });
+
+    async function loadDashboard() {
+      try {
+        const [stats, prods, orders] = await Promise.all([
+          apiFetch("/api/admin/stats"),
+          apiFetch("/api/products"),
+          apiFetch("/api/admin/orders")
+        ]);
+
+        document.getElementById("statRevenue").textContent = `$${Number(stats.revenue).toFixed(2)}`;
+        document.getElementById("statOrders").textContent = stats.totalOrders;
+        document.getElementById("statPending").textContent = stats.pendingOrders;
+        document.getElementById("statProducts").textContent = `${stats.totalProducts} (${stats.lowStock} low)`;
+
+        allProducts = prods;
+        renderProductsTable(prods);
+        renderOrdersTable(orders);
+      } catch (err) {
+        console.error(err);
+      }
+    }
+
+    function renderProductsTable(prods) {
+      document.getElementById("productsBody").innerHTML = prods.map(p => `
+        <tr>
+          <td><strong>${esc(p.name)}</strong></td>
+          <td>${esc(p.badge)}</td>
+          <td>${esc(p.sub)}</td>
+          <td><code>${esc(p.label)}</code></td>
+          <td>$${Number(p.price).toFixed(2)}</td>
+          <td>${p.stock <= 10 ? `<strong style="color:#b91c1c;">${p.stock}</strong>` : p.stock}</td>
+          <td style="display:flex;gap:6px;">
+            <button class="btn-outline" style="padding:5px 12px;font-size:0.76rem;" onclick="openEditModal(${p.id})">Edit</button>
+            <button class="btn-danger" onclick="deleteProduct(${p.id})">Delete</button>
+          </td>
+        </tr>
+      `).join("");
+    }
+
+    function renderOrdersTable(orders) {
+      const statuses = ["Pending", "Processing", "Shipped", "Delivered", "Cancelled"];
+      document.getElementById("ordersBody").innerHTML = orders.map(o => `
+        <tr>
+          <td><strong>#${o.id}</strong></td>
+          <td>
+            <strong>${esc(o.customer_name)}</strong><br/>
+            <span style="font-size:0.76rem;color:#5d7285;">${esc(o.customer_email)} &bull; ${esc(o.customer_phone)}</span><br/>
+            <span style="font-size:0.75rem;color:#5d7285;">${esc(o.shipping_address)}</span>
+          </td>
+          <td>${o.items.map(i => `${i.quantity}&times; ${esc(i.product_name)}`).join("<br/>")}</td>
+          <td><strong>$${Number(o.total_amount).toFixed(2)}</strong></td>
+          <td style="font-size:0.78rem;color:#5d7285;">${new Date(o.created_at).toLocaleDateString()}</td>
+          <td>
+            <select class="status-select" onchange="updateOrderStatus(${o.id}, this.value)">
+              ${statuses.map(s => `<option value="${s}" ${o.status === s ? "selected" : ""}>${s}</option>`).join("")}
+            </select>
+          </td>
+        </tr>
+      `).join("") || `<tr><td colspan="6" style="text-align:center;color:#5d7285;">No orders yet.</td></tr>`;
+    }
+
+    window.updateOrderStatus = async function(orderId, status) {
+      await apiFetch(`/api/admin/orders/${orderId}`, {
+        method: "PATCH",
+        body: JSON.stringify({ status })
+      });
+      loadDashboard();
+    };
+
+    // Modal handlers
+    const modal = document.getElementById("productModal");
+    document.getElementById("addProductBtn").addEventListener("click", () => {
+      document.getElementById("modalTitle").textContent = "Add New Shake";
+      document.getElementById("productForm").reset();
+      document.getElementById("prodId").value = "";
+      document.getElementById("prodColor").value = "#143d66";
+      document.getElementById("prodErr").style.display = "none";
+      modal.classList.add("active");
+    });
+
+    window.openEditModal = function(id) {
+      const p = allProducts.find(x => x.id === id);
+      if (!p) return;
+      document.getElementById("modalTitle").textContent = "Edit Shake";
+      document.getElementById("prodId").value = p.id;
+      document.getElementById("prodName").value = p.name;
+      document.getElementById("prodBadge").value = p.badge;
+      document.getElementById("prodLabel").value = p.label;
+      document.getElementById("prodSub").value = p.sub;
+      document.getElementById("prodPrice").value = p.price;
+      document.getElementById("prodStock").value = p.stock;
+      document.getElementById("prodColor").value = p.cap_color;
+      document.getElementById("prodErr").style.display = "none";
+      modal.classList.add("active");
+    };
+
+    document.getElementById("cancelModalBtn").addEventListener("click", () => modal.classList.remove("active"));
+
+    document.getElementById("productForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const id = document.getElementById("prodId").value;
+      const payload = {
+        name: document.getElementById("prodName").value,
+        badge: document.getElementById("prodBadge").value,
+        label: document.getElementById("prodLabel").value,
+        sub: document.getElementById("prodSub").value,
+        price: Number(document.getElementById("prodPrice").value),
+        stock: Number(document.getElementById("prodStock").value),
+        cap_color: document.getElementById("prodColor").value
+      };
+
+      try {
+        if (id) {
+          await apiFetch(`/api/admin/products/${id}`, { method: "PUT", body: JSON.stringify(payload) });
+        } else {
+          await apiFetch("/api/admin/products", { method: "POST", body: JSON.stringify(payload) });
+        }
+        modal.classList.remove("active");
+        loadDashboard();
+      } catch (err) {
+        const errEl = document.getElementById("prodErr");
+        errEl.textContent = err.message;
+        errEl.style.display = "block";
+      }
+    });
+
+    window.deleteProduct = async function(id) {
+      if (!confirm("Delete this shake from the store?")) return;
+      await apiFetch(`/api/admin/products/${id}`, { method: "DELETE" });
+      loadDashboard();
+    };
+
+    document.getElementById("refreshOrdersBtn").addEventListener("click", loadDashboard);
+
+    if (token) showDashboard();
+  </script>
+</body>
+</html>
+```
+
+---
+
+### How to Run It
+
+1. Create the folder `apex-protein` and a `public` subfolder inside it, and save the 5 files above in their matching paths.
+2. Open a terminal inside `apex-protein/` and install dependencies:
+   ```bash
+   npm install
+   ```
+3. Start the server:
+   ```bash
+   npm start
+   ```
+4. Open in your browser:
+   - **Storefront:** `http://localhost:3000`
+   - **Admin Dashboard:** `http://localhost:3000/admin` *(Default login: `admin` / `admin123`)*
+
+### Production Notes
+- Set `JWT_SECRET`, `ADMIN_USER`, and `ADMIN_PASS` via environment variables before deploying (remember to delete `store.db` if you want the seed script to initialize with new `ADMIN_USER`/`ADMIN_PASS` values).
+- To accept real online payments (such as Stripe, Paystack, or M-Pesa Daraja API), hook your payment verification step right before `createOrderTx()` runs in `POST /api/orders`.

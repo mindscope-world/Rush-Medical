@@ -11,31 +11,17 @@ import {
 } from 'lucide-react';
 import type { CartItem, OrderReceipt, Product, StoreSettings } from '../types.ts';
 import { BottleVisual } from './BottleVisual.tsx';
+import {
+  DEFAULT_SITE_CONTENT,
+  normalizeSiteContent,
+  type SiteContent,
+} from '../lib/siteContent.ts';
 
 const DEFAULT_HERO_IMAGE = '/src/assets/images/hero_shake_trio_1798022971568.jpg';
 const DEFAULT_LAB_BANNER_IMAGE = '/src/assets/images/banner_lab_quality_1798022973462.jpg';
 
 const CATEGORIES = ['All', 'Whey Isolate', 'Plant Based', 'Casein', 'Mass'] as const;
 type CategoryFilter = (typeof CATEGORIES)[number];
-
-const FAQS = [
-  {
-    q: 'How much protein is in each shake?',
-    a: 'Our Whey Isolate line delivers 30g of fast-absorbing protein per bottle with 140 calories and 0g added sugar. Plant Based formulas deliver 24g of organic pea and almond protein.',
-  },
-  {
-    q: 'Are your shakes suitable for lactose sensitivity?',
-    a: 'Yes. Cold-filtered Whey Isolate removes 99% of lactose for comfortable digestion, and our Plant Based collection is 100% dairy-free.',
-  },
-  {
-    q: 'How long does delivery take?',
-    a: 'Orders are packed the same business day from our cold-storage facility and typically arrive within 1–3 business days. Free shipping applies on orders over $75.',
-  },
-  {
-    q: 'How are stock levels and pricing kept accurate?',
-    a: 'Every shake listing and stock count is read live from the store database. Placing an order verifies current availability and reserves your bottles atomically.',
-  },
-];
 
 interface StorefrontProps {
   onNavigateAdmin: () => void;
@@ -45,6 +31,7 @@ export function Storefront({ onNavigateAdmin }: StorefrontProps) {
   const [products, setProducts] = useState<Product[]>([]);
   const [heroImage, setHeroImage] = useState(DEFAULT_HERO_IMAGE);
   const [labBannerImage, setLabBannerImage] = useState(DEFAULT_LAB_BANNER_IMAGE);
+  const [content, setContent] = useState<SiteContent>(DEFAULT_SITE_CONTENT);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [category, setCategory] = useState<CategoryFilter>('All');
@@ -91,9 +78,14 @@ export function Storefront({ onNavigateAdmin }: StorefrontProps) {
       .then((data: StoreSettings | null) => {
         if (data?.hero_image_url) setHeroImage(data.hero_image_url);
         if (data?.lab_banner_image_url) setLabBannerImage(data.lab_banner_image_url);
+        if (data?.content) {
+          const normalized = normalizeSiteContent(data.content);
+          setContent(normalized);
+          document.title = `${normalized.site_name} — Premium Gym Protein Shakes`;
+        }
       })
       .catch(() => {
-        // Keep default studio images if settings cannot be fetched
+        // Keep defaults if settings cannot be fetched
       });
   }, []);
 
@@ -151,7 +143,7 @@ export function Storefront({ onNavigateAdmin }: StorefrontProps) {
     () => cart.reduce((sum, i) => sum + i.qty * i.price, 0),
     [cart],
   );
-  const freeShippingThreshold = 75;
+  const freeShippingThreshold = content.free_shipping_threshold;
   const remainingForFreeShipping = Math.max(0, freeShippingThreshold - cartSubtotal);
 
   function addToCart(product: Product) {
@@ -279,7 +271,7 @@ export function Storefront({ onNavigateAdmin }: StorefrontProps) {
               <circle cx="9" cy="27" r="3.2" fill="#edf3f9" stroke="#092035" strokeWidth="2.2" />
               <circle cx="27" cy="27" r="3.2" fill="#edf3f9" stroke="#092035" strokeWidth="2.2" />
             </svg>
-            <span>RushModa</span>
+            <span>{content.site_name}</span>
           </a>
 
           {/* Zone 2: Clean typographic nav links */}
@@ -352,23 +344,26 @@ export function Storefront({ onNavigateAdmin }: StorefrontProps) {
       <section id="top" className="hero-backdrop border-b border-[#dce6f0]">
         <div className="mx-auto grid max-w-6xl grid-cols-1 items-stretch gap-10 px-6 py-14 lg:grid-cols-12 lg:py-20">
           <div className="flex flex-col justify-center lg:col-span-5">
-            <p className="mb-3 text-sm font-medium text-[#3b5268]">
-              Cold-filtered protein nutrition
-            </p>
+            {content.hero_kicker && (
+              <p className="mb-3 text-sm font-medium text-[#3b5268]">
+                {content.hero_kicker}
+              </p>
+            )}
             <h1 className="mb-5 text-[clamp(2.5rem,4.5vw,3.75rem)] leading-[1.04] tracking-[-0.025em] text-[#092035] [text-wrap:balance]">
-              <span className="block font-normal">A Stronger</span>
-              <span className="block font-extrabold">Tomorrow</span>
+              <span className="block font-normal">{content.hero_title_line1}</span>
+              {content.hero_title_line2 && (
+                <span className="block font-extrabold">{content.hero_title_line2}</span>
+              )}
             </h1>
             <p className="mb-8 max-w-md text-[15.5px] leading-relaxed text-[#364f66]">
-              Ready-to-drink gym protein shakes engineered for faster recovery, clean daily
-              macros, and zero added sugar.
+              {content.hero_description}
             </p>
             <div className="flex flex-wrap items-center gap-4">
               <a
                 href="#products"
                 className="inline-flex h-11 shrink-0 items-center justify-center rounded-lg bg-[#092035] px-6 text-sm font-semibold text-white whitespace-nowrap transition-colors hover:bg-[#143656]"
               >
-                Shop the Catalog
+                {content.hero_cta_label}
               </a>
               <button
                 type="button"
@@ -398,19 +393,14 @@ export function Storefront({ onNavigateAdmin }: StorefrontProps) {
 
       {/* TRUST STRIP */}
       <div className="bg-[#092035] text-[#e6eff8]">
-        <div className="mx-auto grid max-w-6xl grid-cols-2 gap-x-6 gap-y-3 px-6 py-4 text-sm font-medium md:grid-cols-4">
-          <div className="flex items-center justify-center md:justify-start">
-            Third-party verified purity
-          </div>
-          <div className="flex items-center justify-center md:justify-start">
-            30g isolate per bottle
-          </div>
-          <div className="flex items-center justify-center md:justify-start">
-            Zero added sugar
-          </div>
-          <div className="flex items-center justify-center md:justify-start">
-            1–3 day tracked delivery
-          </div>
+        <div
+          className="mx-auto grid max-w-6xl grid-cols-2 gap-x-6 gap-y-3 px-6 py-4 text-sm font-medium md:grid-cols-4"
+        >
+          {content.trust_items.map((item, idx) => (
+            <div key={idx} className="flex items-center justify-center md:justify-start">
+              {item}
+            </div>
+          ))}
         </div>
       </div>
 
@@ -418,9 +408,16 @@ export function Storefront({ onNavigateAdmin }: StorefrontProps) {
       <section id="products" className="mx-auto max-w-6xl px-6 py-16 lg:py-20">
         <div className="mb-10 flex flex-col justify-between gap-5 md:flex-row md:items-end">
           <div>
-            <p className="mb-1.5 text-sm font-medium text-[#52687c]">Featured formulas</p>
+            {content.products_eyebrow && (
+              <p className="mb-1.5 text-sm font-medium text-[#52687c]">
+                {content.products_eyebrow}
+              </p>
+            )}
             <h2 className="text-[clamp(1.65rem,2.8vw,2.25rem)] font-normal tracking-[-0.02em] text-[#092035] [text-wrap:balance]">
-              Our Most Popular <strong className="font-extrabold">Shakes</strong>
+              {content.products_title_prefix}{' '}
+              {content.products_title_accent && (
+                <strong className="font-extrabold">{content.products_title_accent}</strong>
+              )}
             </h2>
           </div>
 
@@ -579,54 +576,34 @@ export function Storefront({ onNavigateAdmin }: StorefrontProps) {
       <section id="science" className="mx-auto max-w-6xl px-6 py-12 lg:py-16">
         <div className="grid grid-cols-1 items-center gap-10 lg:grid-cols-12">
           <div className="lg:col-span-5">
-            <p className="mb-2 text-sm font-medium text-[#52687c]">Why RushModa</p>
+            {content.science_eyebrow && (
+              <p className="mb-2 text-sm font-medium text-[#52687c]">
+                {content.science_eyebrow}
+              </p>
+            )}
             <h2 className="mb-4 text-[clamp(1.7rem,2.8vw,2.2rem)] leading-[1.15] tracking-[-0.02em] text-[#092035] [text-wrap:balance]">
-              <span className="block font-normal">Built On Science.</span>
-              <span className="block font-extrabold">Backed By Results.</span>
+              <span className="block font-normal">{content.science_title_line1}</span>
+              {content.science_title_line2 && (
+                <span className="block font-extrabold">{content.science_title_line2}</span>
+              )}
             </h2>
             <p className="max-w-md text-[15px] leading-relaxed text-[#52687c]">
-              Every bottle is cold-filtered for smooth texture and clean digestion, with full
-              amino acid profiles verified by independent testing laboratories.
+              {content.science_description}
             </p>
           </div>
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:col-span-7">
-            <div className="rounded-xl border border-[#dce6f0] bg-white p-6">
-              <p className="mb-2 font-mono text-2xl font-semibold text-[#092035] tabular-nums">
-                99%
-              </p>
-              <h3 className="mb-1 text-[15px] font-semibold text-[#092035]">Pure Isolate</h3>
-              <p className="text-sm text-[#52687c]">
-                Lactose-reduced filtration with zero amino spiking.
-              </p>
-            </div>
-            <div className="rounded-xl border border-[#dce6f0] bg-white p-6">
-              <p className="mb-2 font-mono text-2xl font-semibold text-[#092035] tabular-nums">
-                0g
-              </p>
-              <h3 className="mb-1 text-[15px] font-semibold text-[#092035]">Added Sugar</h3>
-              <p className="text-sm text-[#52687c]">
-                Clean macronutrients built for lean recovery windows.
-              </p>
-            </div>
-            <div className="rounded-xl border border-[#dce6f0] bg-white p-6">
-              <p className="mb-2 font-mono text-2xl font-semibold text-[#092035] tabular-nums">
-                6.5g
-              </p>
-              <h3 className="mb-1 text-[15px] font-semibold text-[#092035]">Natural BCAAs</h3>
-              <p className="text-sm text-[#52687c]">
-                Full amino acid breakdown printed on every label.
-              </p>
-            </div>
-            <div className="rounded-xl border border-[#dce6f0] bg-white p-6">
-              <p className="mb-2 font-mono text-2xl font-semibold text-[#092035] tabular-nums">
-                1–3d
-              </p>
-              <h3 className="mb-1 text-[15px] font-semibold text-[#092035]">Fast Delivery</h3>
-              <p className="text-sm text-[#52687c]">
-                Shipped cold direct to your home or training gym.
-              </p>
-            </div>
+            {content.science_stats.map((stat, idx) => (
+              <div key={idx} className="rounded-xl border border-[#dce6f0] bg-white p-6">
+                <p className="mb-2 font-mono text-2xl font-semibold text-[#092035] tabular-nums">
+                  {stat.value}
+                </p>
+                <h3 className="mb-1 text-[15px] font-semibold text-[#092035]">
+                  {stat.title}
+                </h3>
+                <p className="text-sm text-[#52687c]">{stat.desc}</p>
+              </div>
+            ))}
           </div>
         </div>
       </section>
@@ -648,21 +625,26 @@ export function Storefront({ onNavigateAdmin }: StorefrontProps) {
             />
           </div>
           <div className="flex flex-col justify-center p-8 lg:col-span-6 lg:p-12">
-            <p className="mb-2 text-sm font-medium text-[#a7c0d8]">Train with confidence</p>
+            {content.banner_eyebrow && (
+              <p className="mb-2 text-sm font-medium text-[#a7c0d8]">
+                {content.banner_eyebrow}
+              </p>
+            )}
             <h2 className="mb-4 text-[clamp(1.7rem,2.8vw,2.25rem)] leading-[1.14] tracking-[-0.015em] [text-wrap:balance]">
-              <span className="block font-normal">Real Macros.</span>
-              <span className="block font-extrabold">Real Results.</span>
+              <span className="block font-normal">{content.banner_title_line1}</span>
+              {content.banner_title_line2 && (
+                <span className="block font-extrabold">{content.banner_title_line2}</span>
+              )}
             </h2>
             <p className="mb-7 max-w-md text-[15px] leading-relaxed text-[#c9daea]">
-              Each production run is screened for protein purity, heavy metals, and label
-              accuracy before it enters live store inventory.
+              {content.banner_description}
             </p>
             <div>
               <a
                 href="#faq"
                 className="inline-flex h-11 shrink-0 items-center justify-center rounded-lg bg-white px-6 text-sm font-semibold text-[#092035] whitespace-nowrap transition-colors hover:bg-[#e8f0f7]"
               >
-                Read Our FAQ
+                {content.banner_cta_label}
               </a>
             </div>
           </div>
@@ -670,49 +652,54 @@ export function Storefront({ onNavigateAdmin }: StorefrontProps) {
       </section>
 
       {/* FAQ SECTION */}
-      <section id="faq" className="mx-auto max-w-6xl px-6 py-16 lg:py-20">
-        <div className="rounded-2xl border border-[#dce6f0] bg-white p-7 lg:p-10">
-          <h2 className="mb-7 text-[clamp(1.6rem,2.6vw,2.1rem)] font-normal tracking-[-0.02em] text-[#092035]">
-            Frequently <strong className="font-extrabold">Asked Questions</strong>
-          </h2>
-          <div className="divide-y divide-[#e4ecf4] border-y border-[#e4ecf4]">
-            {FAQS.map((item, idx) => {
-              const isOpen = openFaq === idx;
-              return (
-                <div key={item.q}>
-                  <button
-                    type="button"
-                    aria-expanded={isOpen}
-                    onClick={() => setOpenFaq(isOpen ? null : idx)}
-                    className="flex w-full cursor-pointer items-center justify-between gap-4 py-5 text-left text-[15.5px] font-semibold text-[#092035]"
-                  >
-                    <span>{item.q}</span>
-                    <ChevronDown
-                      className={`h-5 w-5 shrink-0 text-[#52687c] transition-transform duration-200 ${
-                        isOpen ? 'rotate-180' : ''
-                      }`}
-                    />
-                  </button>
-                  {isOpen && (
-                    <p className="max-w-3xl pb-5 text-[15px] leading-relaxed text-[#52687c]">
-                      {item.a}
-                    </p>
-                  )}
-                </div>
-              );
-            })}
+      {content.faqs.length > 0 && (
+        <section id="faq" className="mx-auto max-w-6xl px-6 py-16 lg:py-20">
+          <div className="rounded-2xl border border-[#dce6f0] bg-white p-7 lg:p-10">
+            <h2 className="mb-7 text-[clamp(1.6rem,2.6vw,2.1rem)] font-normal tracking-[-0.02em] text-[#092035]">
+              {content.faq_title_prefix}{' '}
+              {content.faq_title_accent && (
+                <strong className="font-extrabold">{content.faq_title_accent}</strong>
+              )}
+            </h2>
+            <div className="divide-y divide-[#e4ecf4] border-y border-[#e4ecf4]">
+              {content.faqs.map((item, idx) => {
+                const isOpen = openFaq === idx;
+                return (
+                  <div key={`${item.q}-${idx}`}>
+                    <button
+                      type="button"
+                      aria-expanded={isOpen}
+                      onClick={() => setOpenFaq(isOpen ? null : idx)}
+                      className="flex w-full cursor-pointer items-center justify-between gap-4 py-5 text-left text-[15.5px] font-semibold text-[#092035]"
+                    >
+                      <span>{item.q}</span>
+                      <ChevronDown
+                        className={`h-5 w-5 shrink-0 text-[#52687c] transition-transform duration-200 ${
+                          isOpen ? 'rotate-180' : ''
+                        }`}
+                      />
+                    </button>
+                    {isOpen && (
+                      <p className="max-w-3xl pb-5 text-[15px] leading-relaxed text-[#52687c]">
+                        {item.a}
+                      </p>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
           </div>
-        </div>
-      </section>
+        </section>
+      )}
 
       {/* FOOTER */}
       <footer className="bg-[#092035] text-[#b9cbe0]">
         <div className="mx-auto max-w-6xl px-6 py-12">
           <div className="mb-10 grid grid-cols-1 gap-8 sm:grid-cols-2 lg:grid-cols-4">
             <div>
-              <p className="mb-2 text-base font-bold text-white">RushModa</p>
+              <p className="mb-2 text-base font-bold text-white">{content.site_name}</p>
               <p className="text-sm leading-relaxed text-[#92aac2]">
-                High-protein gym shakes built for clean recovery and consistent daily training.
+                {content.footer_tagline}
               </p>
             </div>
             <div>
@@ -771,8 +758,12 @@ export function Storefront({ onNavigateAdmin }: StorefrontProps) {
             </div>
           </div>
           <div className="flex flex-col justify-between gap-2 border-t border-white/12 pt-6 text-xs text-[#8fa9c4] sm:flex-row">
-            <span>© 2026 RushModa. All rights reserved.</span>
-            <span>Free delivery on orders over $75</span>
+            <span>{content.copyright_text}</span>
+            <span>
+              {freeShippingThreshold === 0
+                ? 'Free delivery on every order'
+                : `Free delivery on orders over $${freeShippingThreshold}`}
+            </span>
           </div>
         </div>
       </footer>

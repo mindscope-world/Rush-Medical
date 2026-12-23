@@ -21,6 +21,12 @@ import type {
 } from '../types.ts';
 import { BottleVisual } from './BottleVisual.tsx';
 import { ImagePicker } from './ImagePicker.tsx';
+import { SiteContentEditor } from './SiteContentEditor.tsx';
+import {
+  DEFAULT_SITE_CONTENT,
+  normalizeSiteContent,
+  type SiteContent,
+} from '../lib/siteContent.ts';
 
 const DEFAULT_HERO_IMAGE = '/src/assets/images/hero_shake_trio_1798022971568.jpg';
 const DEFAULT_LAB_BANNER_IMAGE = '/src/assets/images/banner_lab_quality_1798022973462.jpg';
@@ -92,14 +98,19 @@ export function AdminDashboard({
   const [authSubmitting, setAuthSubmitting] = useState(false);
 
   // Dashboard state
-  const [activeTab, setActiveTab] = useState<'products' | 'orders' | 'images'>('products');
+  const [activeTab, setActiveTab] = useState<'products' | 'orders' | 'images' | 'content'>(
+    'products',
+  );
   const [stats, setStats] = useState<AdminStats | null>(null);
   const [products, setProducts] = useState<Product[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
   const [assets, setAssets] = useState<MediaAsset[]>([]);
   const [heroImageDraft, setHeroImageDraft] = useState(DEFAULT_HERO_IMAGE);
   const [bannerImageDraft, setBannerImageDraft] = useState(DEFAULT_LAB_BANNER_IMAGE);
+  const [savedContent, setSavedContent] = useState<SiteContent>(DEFAULT_SITE_CONTENT);
+  const [contentDraft, setContentDraft] = useState<SiteContent>(DEFAULT_SITE_CONTENT);
   const [savingSettings, setSavingSettings] = useState(false);
+  const [savingContent, setSavingContent] = useState(false);
   const [dataLoading, setDataLoading] = useState(false);
   const [dataError, setDataError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -183,6 +194,11 @@ export function AdminDashboard({
       const settings = settingsRes as StoreSettings;
       if (settings.hero_image_url) setHeroImageDraft(settings.hero_image_url);
       if (settings.lab_banner_image_url) setBannerImageDraft(settings.lab_banner_image_url);
+      if (settings.content) {
+        const normalized = normalizeSiteContent(settings.content);
+        setSavedContent(normalized);
+        setContentDraft(normalized);
+      }
     } catch (err) {
       setDataError(err instanceof Error ? err.message : 'Unable to load dashboard data.');
     } finally {
@@ -380,6 +396,28 @@ export function AdminDashboard({
       setSavingSettings(false);
     }
   }
+
+  async function handleSaveSiteContent(nextContent: SiteContent) {
+    setSavingContent(true);
+    setDataError(null);
+    try {
+      const updated = (await authFetch('/api/admin/settings', {
+        method: 'PUT',
+        body: JSON.stringify({ content: nextContent }),
+      })) as StoreSettings;
+      const normalized = normalizeSiteContent(updated.content);
+      setSavedContent(normalized);
+      setContentDraft(normalized);
+      setNotice('Website content saved.');
+    } catch (err) {
+      setDataError(err instanceof Error ? err.message : 'Unable to save website content.');
+    } finally {
+      setSavingContent(false);
+    }
+  }
+
+  const contentDirty =
+    JSON.stringify(contentDraft) !== JSON.stringify(savedContent);
 
   const filteredProducts = useMemo(() => {
     const q = productQuery.trim().toLowerCase();
@@ -680,6 +718,17 @@ export function AdminDashboard({
             >
               Storefront Images
             </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('content')}
+              className={`cursor-pointer rounded-md px-4 py-2 text-sm font-semibold whitespace-nowrap transition-colors ${
+                activeTab === 'content'
+                  ? 'bg-white text-[#092035] shadow-sm'
+                  : 'text-[#496075] hover:text-[#092035]'
+              }`}
+            >
+              Site Content
+            </button>
           </div>
 
           <button
@@ -928,7 +977,7 @@ export function AdminDashboard({
               </table>
             </div>
           </section>
-        ) : (
+        ) : activeTab === 'images' ? (
           /* STOREFRONT IMAGES TAB */
           <section className="space-y-6">
             <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
@@ -1000,6 +1049,15 @@ export function AdminDashboard({
               </button>
             </div>
           </section>
+        ) : (
+          /* SITE CONTENT TAB */
+          <SiteContentEditor
+            value={contentDraft}
+            onChange={setContentDraft}
+            onSave={handleSaveSiteContent}
+            saving={savingContent}
+            dirty={contentDirty}
+          />
         )}
       </main>
 

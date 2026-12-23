@@ -1,3 +1,5 @@
+import type { SiteContent } from './lib/siteContent.ts';
+
 export type OrderStatus =
   | 'Pending'
   | 'Processing'
@@ -77,6 +79,7 @@ export interface OrderReceipt {
 export interface StoreSettings {
   hero_image_url: string;
   lab_banner_image_url: string;
+  content: SiteContent;
 }
 
 export interface MediaAsset {

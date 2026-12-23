@@ -7,6 +7,11 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { fileURLToPath } from 'url';
 import db from './src/server/db.ts';
+import {
+  DEFAULT_SITE_CONTENT,
+  normalizeSiteContent,
+  type SiteContent,
+} from './src/lib/siteContent.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -124,15 +129,29 @@ function verifyImageMagicBytes(buffer: Buffer, mime: string): boolean {
   return false;
 }
 
-function getStoreSettings(): { hero_image_url: string; lab_banner_image_url: string } {
+function getStoreSettings(): {
+  hero_image_url: string;
+  lab_banner_image_url: string;
+  content: SiteContent;
+} {
   const rows = db.prepare('SELECT key, value FROM settings').all() as Array<{
     key: string;
     value: string;
   }>;
   const map = new Map(rows.map((r) => [r.key, r.value]));
+  let content: SiteContent = DEFAULT_SITE_CONTENT;
+  const rawContent = map.get('site_content');
+  if (rawContent) {
+    try {
+      content = normalizeSiteContent(JSON.parse(rawContent));
+    } catch {
+      content = DEFAULT_SITE_CONTENT;
+    }
+  }
   return {
     hero_image_url: map.get('hero_image_url') || DEFAULT_HERO_IMAGE,
     lab_banner_image_url: map.get('lab_banner_image_url') || DEFAULT_LAB_BANNER_IMAGE,
+    content,
   };
 }
 
@@ -680,6 +699,7 @@ app.get('/api/settings', (_req, res) => {
 app.put('/api/admin/settings', requireAdmin, (req, res) => {
   const rawHero = req.body?.hero_image_url;
   const rawBanner = req.body?.lab_banner_image_url;
+  const rawContent = req.body?.content;
 
   const updates: Array<[string, string]> = [];
   if (rawHero !== undefined) {
@@ -701,6 +721,14 @@ app.put('/api/admin/settings', requireAdmin, (req, res) => {
       return;
     }
     updates.push(['lab_banner_image_url', clean]);
+  }
+  if (rawContent !== undefined) {
+    if (!rawContent || typeof rawContent !== 'object') {
+      res.status(400).json({ error: 'Invalid site content payload.' });
+      return;
+    }
+    const cleanContent = normalizeSiteContent(rawContent);
+    updates.push(['site_content', JSON.stringify(cleanContent)]);
   }
 
   if (updates.length === 0) {

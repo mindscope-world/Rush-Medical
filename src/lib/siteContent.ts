@@ -36,6 +36,9 @@ export interface SiteContent {
   faqs: FaqItem[];
   footer_tagline: string;
   copyright_text: string;
+  contact_phone: string;
+  whatsapp_number: string;
+  telegram_contact: string;
 }
 
 export const DEFAULT_SITE_CONTENT: SiteContent = {
@@ -112,6 +115,9 @@ export const DEFAULT_SITE_CONTENT: SiteContent = {
   footer_tagline:
     'High-protein gym shakes built for clean recovery and consistent daily training.',
   copyright_text: '© 2026 RushModa. All rights reserved.',
+  contact_phone: '',
+  whatsapp_number: '',
+  telegram_contact: '',
 };
 
 function cleanString(raw: unknown, fallback: string, maxLen: number): string {
@@ -124,6 +130,70 @@ function cleanString(raw: unknown, fallback: string, maxLen: number): string {
 function cleanAllowEmpty(raw: unknown, fallback: string, maxLen: number): string {
   if (typeof raw !== 'string') return fallback;
   return raw.trim().slice(0, maxLen);
+}
+
+function cleanPhoneField(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  return raw.replace(/[^\d+\s()-]/g, '').trim().slice(0, 24);
+}
+
+function cleanTelegramField(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  // Allow full t.me URLs, @usernames, bare usernames, or phone numbers
+  const urlMatch = /^https?:\/\/(?:www\.)?t\.me\/([a-zA-Z0-9_+]+)\/?$/i.exec(trimmed);
+  if (urlMatch) {
+    const handle = urlMatch[1];
+    return handle.startsWith('+') ? handle : `@${handle}`;
+  }
+  return trimmed.replace(/[^\w+\s@()-]/g, '').trim().slice(0, 40);
+}
+
+export function extractPhoneDigits(raw: string): string {
+  return raw.replace(/\D/g, '');
+}
+
+export function buildTelUrl(raw: string): string | null {
+  const digits = extractPhoneDigits(raw);
+  if (digits.length < 7 || digits.length > 15) return null;
+  const hasPlus = raw.trim().startsWith('+');
+  return `tel:${hasPlus ? '+' : ''}${digits}`;
+}
+
+export function buildWhatsAppUrl(raw: string, message?: string): string | null {
+  const digits = extractPhoneDigits(raw);
+  if (digits.length < 7 || digits.length > 15) return null;
+  const base = `https://wa.me/${digits}`;
+  if (message && message.trim()) {
+    return `${base}?text=${encodeURIComponent(message.trim())}`;
+  }
+  return base;
+}
+
+export function buildTelegramUrl(raw: string, message?: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+
+  const usernameMatch = /^@?([a-zA-Z][a-zA-Z0-9_]{3,31})$/.exec(trimmed);
+  if (usernameMatch) {
+    const base = `https://t.me/${usernameMatch[1]}`;
+    if (message && message.trim()) {
+      return `${base}?text=${encodeURIComponent(message.trim())}`;
+    }
+    return base;
+  }
+
+  const digits = extractPhoneDigits(trimmed);
+  if (digits.length >= 7 && digits.length <= 15) {
+    const base = `https://t.me/+${digits}`;
+    if (message && message.trim()) {
+      return `${base}?text=${encodeURIComponent(message.trim())}`;
+    }
+    return base;
+  }
+
+  return null;
 }
 
 export function normalizeSiteContent(raw: unknown): SiteContent {
@@ -240,5 +310,8 @@ export function normalizeSiteContent(raw: unknown): SiteContent {
     faqs,
     footer_tagline: cleanString(input.footer_tagline, d.footer_tagline, 240),
     copyright_text: cleanString(input.copyright_text, d.copyright_text, 120),
+    contact_phone: cleanPhoneField(input.contact_phone),
+    whatsapp_number: cleanPhoneField(input.whatsapp_number),
+    telegram_contact: cleanTelegramField(input.telegram_contact),
   };
 }

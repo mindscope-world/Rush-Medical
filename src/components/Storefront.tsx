@@ -3,9 +3,12 @@ import {
   Check,
   ChevronDown,
   Menu,
+  MessageCircle,
   Minus,
+  Phone,
   Plus,
   Search,
+  Send,
   ShoppingBag,
   Trash2,
   X,
@@ -13,6 +16,9 @@ import {
 import type { CartItem, OrderReceipt, Product, StoreSettings } from '../types.ts';
 import { BottleVisual } from './BottleVisual.tsx';
 import {
+  buildTelUrl,
+  buildTelegramUrl,
+  buildWhatsAppUrl,
   DEFAULT_SITE_CONTENT,
   normalizeSiteContent,
   type SiteContent,
@@ -148,6 +154,32 @@ export function Storefront({ onNavigateAdmin }: StorefrontProps) {
   );
   const freeShippingThreshold = content.free_shipping_threshold;
   const remainingForFreeShipping = Math.max(0, freeShippingThreshold - cartSubtotal);
+
+  const generalMessage = `Hi ${content.site_name}, I would like to buy from your store.`;
+  const cartMessage = useMemo(() => {
+    if (cart.length === 0) return generalMessage;
+    const summary = cart
+      .map((i) => `${i.qty}x ${i.name} ($${(i.qty * i.price).toFixed(2)})`)
+      .join(', ');
+    return `Hi ${content.site_name}, I'd like to buy: ${summary}. Subtotal: $${cartSubtotal.toFixed(2)}.`;
+  }, [cart, cartSubtotal, content.site_name, generalMessage]);
+
+  const receiptMessage = useMemo(() => {
+    if (!receipt) return '';
+    return `Hi ${content.site_name}, I just placed Order #${receipt.orderId} ($${receipt.totalAmount.toFixed(2)}).`;
+  }, [receipt, content.site_name]);
+
+  const contactTelUrl = buildTelUrl(content.contact_phone);
+  const contactWhatsAppUrl = buildWhatsAppUrl(content.whatsapp_number, generalMessage);
+  const contactTelegramUrl = buildTelegramUrl(content.telegram_contact, generalMessage);
+  const cartWhatsAppUrl = buildWhatsAppUrl(content.whatsapp_number, cartMessage);
+  const cartTelegramUrl = buildTelegramUrl(content.telegram_contact, cartMessage);
+  const receiptWhatsAppUrl = receipt
+    ? buildWhatsAppUrl(content.whatsapp_number, receiptMessage)
+    : null;
+  const receiptTelegramUrl = receipt
+    ? buildTelegramUrl(content.telegram_contact, receiptMessage)
+    : null;
 
   function addToCart(product: Product) {
     if (product.stock <= 0) return;
@@ -795,6 +827,43 @@ export function Storefront({ onNavigateAdmin }: StorefrontProps) {
                     FAQs
                   </a>
                 </li>
+                {contactTelUrl && (
+                  <li>
+                    <a
+                      href={contactTelUrl}
+                      className="inline-flex items-center gap-1.5 font-mono text-xs hover:text-white"
+                    >
+                      <Phone className="h-3.5 w-3.5 shrink-0" />
+                      <span>{content.contact_phone}</span>
+                    </a>
+                  </li>
+                )}
+                {contactWhatsAppUrl && (
+                  <li>
+                    <a
+                      href={contactWhatsAppUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 hover:text-white"
+                    >
+                      <MessageCircle className="h-3.5 w-3.5 shrink-0 text-[#4ade80]" />
+                      <span>WhatsApp</span>
+                    </a>
+                  </li>
+                )}
+                {contactTelegramUrl && (
+                  <li>
+                    <a
+                      href={contactTelegramUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 hover:text-white"
+                    >
+                      <Send className="h-3.5 w-3.5 shrink-0 text-[#38bdf8]" />
+                      <span>Telegram</span>
+                    </a>
+                  </li>
+                )}
                 <li>
                   <button
                     type="button"
@@ -840,6 +909,36 @@ export function Storefront({ onNavigateAdmin }: StorefrontProps) {
           className="fixed bottom-4 left-1/2 z-50 w-[min(92vw,420px)] -translate-x-1/2 rounded-lg bg-[#092035] px-4 py-2.5 text-center text-sm font-medium text-white shadow-lg sm:bottom-6 sm:w-auto"
         >
           {toast}
+        </div>
+      )}
+
+      {/* FLOATING WHATSAPP & TELEGRAM QUICK CONTACT */}
+      {!cartOpen && !searchOpen && !mobileMenuOpen && (contactWhatsAppUrl || contactTelegramUrl) && (
+        <div className="fixed right-4 bottom-4 z-30 flex flex-col gap-2.5 sm:right-6 sm:bottom-6">
+          {contactTelegramUrl && (
+            <a
+              href={contactTelegramUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label="Message us on Telegram"
+              title="Order on Telegram"
+              className="flex h-11 w-11 items-center justify-center rounded-full bg-[#0284c7] text-white shadow-[0_8px_20px_rgba(2,132,199,0.35)] transition-transform hover:scale-105 hover:bg-[#0369a1]"
+            >
+              <Send className="h-5 w-5" />
+            </a>
+          )}
+          {contactWhatsAppUrl && (
+            <a
+              href={contactWhatsAppUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label="Message us on WhatsApp"
+              title="Order on WhatsApp"
+              className="flex h-11 w-11 items-center justify-center rounded-full bg-[#16a34a] text-white shadow-[0_8px_20px_rgba(22,163,74,0.35)] transition-transform hover:scale-105 hover:bg-[#15803d]"
+            >
+              <MessageCircle className="h-5 w-5" />
+            </a>
+          )}
         </div>
       )}
 
@@ -993,16 +1092,50 @@ export function Storefront({ onNavigateAdmin }: StorefrontProps) {
                     ${receipt.totalAmount.toFixed(2)}
                   </span>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setReceipt(null);
-                    setCartOpen(false);
-                  }}
-                  className="h-11 w-full cursor-pointer rounded-lg bg-[#092035] text-sm font-semibold text-white hover:bg-[#143656]"
-                >
-                  Continue Shopping
-                </button>
+                <div className="space-y-2.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setReceipt(null);
+                      setCartOpen(false);
+                    }}
+                    className="h-11 w-full cursor-pointer rounded-lg bg-[#092035] text-sm font-semibold text-white hover:bg-[#143656]"
+                  >
+                    Continue Shopping
+                  </button>
+                  {(receiptWhatsAppUrl || receiptTelegramUrl) && (
+                    <div
+                      className={`grid gap-2 ${
+                        receiptWhatsAppUrl && receiptTelegramUrl
+                          ? 'grid-cols-2'
+                          : 'grid-cols-1'
+                      }`}
+                    >
+                      {receiptWhatsAppUrl && (
+                        <a
+                          href={receiptWhatsAppUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="flex h-10 items-center justify-center gap-1.5 rounded-lg bg-[#16a34a] px-3 text-xs font-semibold text-white hover:bg-[#15803d]"
+                        >
+                          <MessageCircle className="h-4 w-4 shrink-0" />
+                          <span>WhatsApp</span>
+                        </a>
+                      )}
+                      {receiptTelegramUrl && (
+                        <a
+                          href={receiptTelegramUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="flex h-10 items-center justify-center gap-1.5 rounded-lg bg-[#0284c7] px-3 text-xs font-semibold text-white hover:bg-[#0369a1]"
+                        >
+                          <Send className="h-4 w-4 shrink-0" />
+                          <span>Telegram</span>
+                        </a>
+                      )}
+                    </div>
+                  )}
+                </div>
               </div>
             ) : cart.length === 0 ? (
               <div className="flex h-full flex-col items-center justify-center py-14 text-center">
@@ -1153,6 +1286,41 @@ export function Storefront({ onNavigateAdmin }: StorefrontProps) {
               >
                 {submittingOrder ? 'Placing order…' : 'Place Order'}
               </button>
+              {(cartWhatsAppUrl || cartTelegramUrl) && (
+                <div className="space-y-1.5 pt-1">
+                  <p className="text-center text-[11px] font-medium text-[#52687c]">
+                    Or reach out directly to buy
+                  </p>
+                  <div
+                    className={`grid gap-2 ${
+                      cartWhatsAppUrl && cartTelegramUrl ? 'grid-cols-2' : 'grid-cols-1'
+                    }`}
+                  >
+                    {cartWhatsAppUrl && (
+                      <a
+                        href={cartWhatsAppUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="flex h-10 items-center justify-center gap-1.5 rounded-lg bg-[#16a34a] px-3 text-xs font-semibold text-white whitespace-nowrap hover:bg-[#15803d]"
+                      >
+                        <MessageCircle className="h-4 w-4 shrink-0" />
+                        <span>WhatsApp</span>
+                      </a>
+                    )}
+                    {cartTelegramUrl && (
+                      <a
+                        href={cartTelegramUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="flex h-10 items-center justify-center gap-1.5 rounded-lg bg-[#0284c7] px-3 text-xs font-semibold text-white whitespace-nowrap hover:bg-[#0369a1]"
+                      >
+                        <Send className="h-4 w-4 shrink-0" />
+                        <span>Telegram</span>
+                      </a>
+                    )}
+                  </div>
+                </div>
+              )}
               <p className="text-center text-[11.5px] text-[#52687c]">
                 Pay on delivery · Prices and stock verified on the server
               </p>

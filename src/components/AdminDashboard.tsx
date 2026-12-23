@@ -20,6 +20,7 @@ import type {
   StoreSettings,
 } from '../types.ts';
 import { BottleVisual } from './BottleVisual.tsx';
+import { ContactSettingsPanel } from './ContactSettingsPanel.tsx';
 import { ImagePicker } from './ImagePicker.tsx';
 import { SiteContentEditor } from './SiteContentEditor.tsx';
 import {
@@ -98,9 +99,9 @@ export function AdminDashboard({
   const [authSubmitting, setAuthSubmitting] = useState(false);
 
   // Dashboard state
-  const [activeTab, setActiveTab] = useState<'products' | 'orders' | 'images' | 'content'>(
-    'products',
-  );
+  const [activeTab, setActiveTab] = useState<
+    'products' | 'orders' | 'images' | 'contact' | 'content'
+  >('products');
   const [stats, setStats] = useState<AdminStats | null>(null);
   const [products, setProducts] = useState<Product[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
@@ -408,7 +409,9 @@ export function AdminDashboard({
       const normalized = normalizeSiteContent(updated.content);
       setSavedContent(normalized);
       setContentDraft(normalized);
-      setNotice('Website content saved.');
+      setNotice(
+        activeTab === 'contact' ? 'Contact numbers saved.' : 'Website content saved.',
+      );
     } catch (err) {
       setDataError(err instanceof Error ? err.message : 'Unable to save website content.');
     } finally {
@@ -418,6 +421,11 @@ export function AdminDashboard({
 
   const contentDirty =
     JSON.stringify(contentDraft) !== JSON.stringify(savedContent);
+
+  const contactDirty =
+    contentDraft.contact_phone !== savedContent.contact_phone ||
+    contentDraft.whatsapp_number !== savedContent.whatsapp_number ||
+    contentDraft.telegram_contact !== savedContent.telegram_contact;
 
   const filteredProducts = useMemo(() => {
     const q = productQuery.trim().toLowerCase();
@@ -718,6 +726,17 @@ export function AdminDashboard({
               }`}
             >
               Storefront Images
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('contact')}
+              className={`cursor-pointer rounded-md px-4 py-2 text-sm font-semibold whitespace-nowrap transition-colors ${
+                activeTab === 'contact'
+                  ? 'bg-white text-[#092035] shadow-sm'
+                  : 'text-[#496075] hover:text-[#092035]'
+              }`}
+            >
+              Contact
             </button>
             <button
               type="button"
@@ -1193,6 +1212,15 @@ export function AdminDashboard({
               </button>
             </div>
           </section>
+        ) : activeTab === 'contact' ? (
+          /* CONTACT NUMBERS TAB */
+          <ContactSettingsPanel
+            value={contentDraft}
+            onChange={setContentDraft}
+            onSave={handleSaveSiteContent}
+            saving={savingContent}
+            dirty={contactDirty}
+          />
         ) : (
           /* SITE CONTENT TAB */
           <SiteContentEditor

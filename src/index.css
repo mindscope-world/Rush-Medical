@@ -53,3 +53,13 @@
     radial-gradient(circle at 72% 38%, rgba(255, 255, 255, 0.85) 0%, rgba(255, 255, 255, 0.25) 36%, transparent 65%),
     linear-gradient(180deg, #c2d5e8 0%, #dae6f3 58%, #edf3f9 100%);
 }
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+

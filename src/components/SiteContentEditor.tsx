@@ -32,9 +32,9 @@ interface SiteContentEditorProps {
 }
 
 const INPUT_CLASS =
-  'h-10 w-full rounded-lg border border-[#cbd9e8] bg-white px-3 text-sm text-[#092035] focus:border-[#143656] focus:outline-none';
+  'h-10 w-full rounded-lg border border-[#cbd9e8] bg-white px-3 text-base text-[#092035] focus:border-[#143656] focus:outline-none sm:text-sm';
 const TEXTAREA_CLASS =
-  'w-full rounded-lg border border-[#cbd9e8] bg-white px-3 py-2.5 text-sm leading-relaxed text-[#092035] focus:border-[#143656] focus:outline-none';
+  'w-full rounded-lg border border-[#cbd9e8] bg-white px-3 py-2.5 text-base leading-relaxed text-[#092035] focus:border-[#143656] focus:outline-none sm:text-sm';
 const LABEL_CLASS = 'mb-1.5 block text-xs font-semibold text-[#092035]';
 
 export function SiteContentEditor({
@@ -133,7 +133,7 @@ export function SiteContentEditor({
         {/* Section selector */}
         <nav
           aria-label="Content sections"
-          className="flex gap-1.5 overflow-x-auto lg:col-span-3 lg:flex-col lg:overflow-visible"
+          className="no-scrollbar flex gap-1.5 overflow-x-auto pb-1 lg:col-span-3 lg:flex-col lg:overflow-visible lg:pb-0"
         >
           {SECTIONS.map((item) => {
             const active = section === item.id;
@@ -155,7 +155,7 @@ export function SiteContentEditor({
         </nav>
 
         {/* Active section editor */}
-        <div className="rounded-xl border border-[#dce6f0] bg-white p-6 lg:col-span-9">
+        <div className="rounded-xl border border-[#dce6f0] bg-white p-4 sm:p-6 lg:col-span-9">
           {section === 'brand' && (
             <div className="space-y-4">
               <div>
@@ -248,7 +248,7 @@ export function SiteContentEditor({
                   className={TEXTAREA_CLASS}
                 />
               </div>
-              <div className="max-w-xs">
+              <div className="sm:max-w-xs">
                 <label className={LABEL_CLASS}>Primary Button Label</label>
                 <input
                   type="text"
@@ -417,7 +417,7 @@ export function SiteContentEditor({
                   {value.science_stats.map((stat, idx) => (
                     <div
                       key={idx}
-                      className="grid grid-cols-1 gap-2.5 rounded-lg border border-[#e4ecf4] bg-[#f8fbff] p-3 sm:grid-cols-12"
+                      className="grid grid-cols-1 gap-2.5 rounded-lg border border-[#e4ecf4] bg-[#f8fbff] p-3 md:grid-cols-12"
                     >
                       <input
                         type="text"
@@ -425,7 +425,7 @@ export function SiteContentEditor({
                         value={stat.value}
                         onChange={(e) => updateScienceStat(idx, { value: e.target.value })}
                         placeholder="Value"
-                        className={`${INPUT_CLASS} font-mono sm:col-span-3`}
+                        className={`${INPUT_CLASS} font-mono md:col-span-3`}
                       />
                       <input
                         type="text"
@@ -433,9 +433,9 @@ export function SiteContentEditor({
                         value={stat.title}
                         onChange={(e) => updateScienceStat(idx, { title: e.target.value })}
                         placeholder="Card title"
-                        className={`${INPUT_CLASS} sm:col-span-4`}
+                        className={`${INPUT_CLASS} md:col-span-4`}
                       />
-                      <div className="flex gap-2 sm:col-span-5">
+                      <div className="flex gap-2 md:col-span-5">
                         <input
                           type="text"
                           maxLength={180}
@@ -512,7 +512,7 @@ export function SiteContentEditor({
                   className={TEXTAREA_CLASS}
                 />
               </div>
-              <div className="max-w-xs">
+              <div className="sm:max-w-xs">
                 <label className={LABEL_CLASS}>Button Label</label>
                 <input
                   type="text"
@@ -582,32 +582,32 @@ export function SiteContentEditor({
                         <span className="text-xs font-semibold text-[#52687c]">
                           Question {idx + 1}
                         </span>
-                        <div className="flex items-center gap-1">
+                        <div className="flex items-center gap-1.5">
                           <button
                             type="button"
                             disabled={idx === 0}
                             aria-label={`Move question ${idx + 1} up`}
                             onClick={() => moveFaq(idx, -1)}
-                            className="flex h-7 w-7 cursor-pointer items-center justify-center rounded border border-[#dce6f0] bg-white text-[#52687c] hover:text-[#092035] disabled:opacity-40"
+                            className="flex h-9 w-9 cursor-pointer items-center justify-center rounded border border-[#dce6f0] bg-white text-[#52687c] hover:text-[#092035] disabled:opacity-40 sm:h-7 sm:w-7"
                           >
-                            <ArrowUp className="h-3.5 w-3.5" />
+                            <ArrowUp className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
                           </button>
                           <button
                             type="button"
                             disabled={idx === value.faqs.length - 1}
                             aria-label={`Move question ${idx + 1} down`}
                             onClick={() => moveFaq(idx, 1)}
-                            className="flex h-7 w-7 cursor-pointer items-center justify-center rounded border border-[#dce6f0] bg-white text-[#52687c] hover:text-[#092035] disabled:opacity-40"
+                            className="flex h-9 w-9 cursor-pointer items-center justify-center rounded border border-[#dce6f0] bg-white text-[#52687c] hover:text-[#092035] disabled:opacity-40 sm:h-7 sm:w-7"
                           >
-                            <ArrowDown className="h-3.5 w-3.5" />
+                            <ArrowDown className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
                           </button>
                           <button
                             type="button"
                             aria-label={`Delete question ${idx + 1}`}
                             onClick={() => removeFaq(idx)}
-                            className="flex h-7 w-7 cursor-pointer items-center justify-center rounded border border-[#dce6f0] bg-white text-[#6b8197] hover:bg-[#fee2e2] hover:text-[#991b1b]"
+                            className="flex h-9 w-9 cursor-pointer items-center justify-center rounded border border-[#dce6f0] bg-white text-[#6b8197] hover:bg-[#fee2e2] hover:text-[#991b1b] sm:h-7 sm:w-7"
                           >
-                            <Trash2 className="h-3.5 w-3.5" />
+                            <Trash2 className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
                           </button>
                         </div>
                       </div>
@@ -668,8 +668,8 @@ export function SiteContentEditor({
       </div>
 
       {/* Save / Reset bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#dce6f0] bg-white px-5 py-3.5">
-        <div className="flex items-center gap-3">
+      <div className="flex flex-col gap-3 rounded-xl border border-[#dce6f0] bg-white p-4 sm:flex-row sm:items-center sm:justify-between sm:px-5 sm:py-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-3 sm:justify-start">
           <button
             type="button"
             onClick={() => setConfirmReset(true)}
@@ -687,7 +687,7 @@ export function SiteContentEditor({
           type="button"
           disabled={saving}
           onClick={() => onSave(value)}
-          className="h-10 cursor-pointer rounded-lg bg-[#092035] px-6 text-sm font-semibold text-white hover:bg-[#143656] disabled:opacity-65"
+          className="h-11 w-full cursor-pointer rounded-lg bg-[#092035] px-6 text-sm font-semibold text-white hover:bg-[#143656] disabled:opacity-65 sm:h-10 sm:w-auto"
         >
           {saving ? 'Saving…' : 'Save Site Content'}
         </button>
@@ -707,11 +707,11 @@ export function SiteContentEditor({
               This restores every heading, description, trust item, stat card, and FAQ to the
               default text. Click Save Site Content afterward to apply it live.
             </p>
-            <div className="flex justify-end gap-2.5">
+            <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end sm:gap-2.5">
               <button
                 type="button"
                 onClick={() => setConfirmReset(false)}
-                className="h-9 cursor-pointer rounded-lg border border-[#d2dfec] bg-white px-4 text-sm font-semibold text-[#092035] hover:bg-[#edf3f9]"
+                className="h-10 w-full cursor-pointer rounded-lg border border-[#d2dfec] bg-white px-4 text-sm font-semibold text-[#092035] hover:bg-[#edf3f9] sm:h-9 sm:w-auto"
               >
                 Cancel
               </button>
@@ -721,7 +721,7 @@ export function SiteContentEditor({
                   onChange(DEFAULT_SITE_CONTENT);
                   setConfirmReset(false);
                 }}
-                className="h-9 cursor-pointer rounded-lg bg-[#092035] px-4 text-sm font-semibold text-white hover:bg-[#143656]"
+                className="h-10 w-full cursor-pointer rounded-lg bg-[#092035] px-4 text-sm font-semibold text-white hover:bg-[#143656] sm:h-9 sm:w-auto"
               >
                 Restore Defaults
               </button>

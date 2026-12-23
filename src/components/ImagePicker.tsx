@@ -122,7 +122,7 @@ export function ImagePicker({
             type="button"
             disabled={uploading}
             onClick={() => fileInputRef.current?.click()}
-            className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md bg-[#092035] px-3 text-xs font-semibold text-white whitespace-nowrap hover:bg-[#143656] disabled:opacity-60"
+            className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-md bg-[#092035] px-3 text-xs font-semibold text-white whitespace-nowrap hover:bg-[#143656] disabled:opacity-60 sm:h-8"
           >
             <Upload className="h-3.5 w-3.5" />
             <span>{uploading ? 'Uploading…' : 'Upload image'}</span>
@@ -131,7 +131,7 @@ export function ImagePicker({
           <button
             type="button"
             onClick={() => setGalleryOpen((prev) => !prev)}
-            className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-[#cddbe8] bg-white px-3 text-xs font-semibold text-[#092035] whitespace-nowrap hover:bg-[#edf3f9]"
+            className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-md border border-[#cddbe8] bg-white px-3 text-xs font-semibold text-[#092035] whitespace-nowrap hover:bg-[#edf3f9] sm:h-8"
           >
             <ImageIcon className="h-3.5 w-3.5" />
             <span>{galleryOpen ? 'Hide gallery' : 'Choose from gallery'}</span>
@@ -142,7 +142,7 @@ export function ImagePicker({
           <button
             type="button"
             onClick={() => onChange(resetValue)}
-            className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-md px-2 text-xs font-medium text-[#52687c] whitespace-nowrap hover:bg-[#edf3f9] hover:text-[#092035]"
+            className="inline-flex h-9 cursor-pointer items-center gap-1 rounded-md px-2 text-xs font-medium text-[#52687c] whitespace-nowrap hover:bg-[#edf3f9] hover:text-[#092035] sm:h-8"
           >
             <RotateCcw className="h-3.5 w-3.5" />
             <span>{resetLabel}</span>
@@ -158,7 +158,7 @@ export function ImagePicker({
           onChange(e.target.value);
         }}
         placeholder={urlPlaceholder}
-        className="h-9 w-full rounded-lg border border-[#cbd9e8] bg-white px-3 text-xs text-[#092035] focus:border-[#143656] focus:outline-none"
+        className="h-10 w-full rounded-lg border border-[#cbd9e8] bg-white px-3 text-sm text-[#092035] focus:border-[#143656] focus:outline-none sm:h-9 sm:text-xs"
       />
 
       {error && (
@@ -174,7 +174,7 @@ export function ImagePicker({
               No saved images yet. Upload one above.
             </p>
           ) : (
-            <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4">
               {assets.map((asset) => {
                 const selected = value === asset.url;
                 return (
@@ -209,9 +209,9 @@ export function ImagePicker({
                         aria-label={`Delete ${asset.label}`}
                         disabled={deletingFile === asset.filename}
                         onClick={() => handleDelete(asset.filename!)}
-                        className="absolute top-1 right-1 flex h-6 w-6 cursor-pointer items-center justify-center rounded bg-white/92 text-[#991b1b] opacity-0 shadow-sm transition-opacity group-hover:opacity-100 focus:opacity-100 disabled:opacity-60"
+                        className="absolute top-1 right-1 flex h-7 w-7 cursor-pointer items-center justify-center rounded bg-white/95 text-[#991b1b] opacity-100 shadow-sm transition-opacity sm:h-6 sm:w-6 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 disabled:opacity-60"
                       >
-                        <Trash2 className="h-3 w-3" />
+                        <Trash2 className="h-3.5 w-3.5 sm:h-3 sm:w-3" />
                       </button>
                     )}
                   </div>

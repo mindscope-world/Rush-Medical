@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
   Check,
   ChevronDown,
+  Menu,
   Minus,
   Plus,
   Search,
@@ -46,6 +47,7 @@ export function Storefront({ onNavigateAdmin }: StorefrontProps) {
   const [searching, setSearching] = useState(false);
 
   const [openFaq, setOpenFaq] = useState<number | null>(0);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
   // Checkout state
@@ -94,6 +96,7 @@ export function Storefront({ onNavigateAdmin }: StorefrontProps) {
       if (e.key === 'Escape') {
         setCartOpen(false);
         setSearchOpen(false);
+        setMobileMenuOpen(false);
       }
     }
     window.addEventListener('keydown', onKeyDown);
@@ -252,14 +255,15 @@ export function Storefront({ onNavigateAdmin }: StorefrontProps) {
   return (
     <div className="min-h-screen bg-[#edf3f9] text-[#0c2338]">
       {/* TOP BAR CONTRACT: 3 clean zones, single line, zero pills */}
-      <header className="sticky top-0 z-30 border-b border-[#092035]/8 bg-[#edf3f9]/92 backdrop-blur-md">
-        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-8 px-6">
+      <header className="sticky top-0 z-30 border-b border-[#092035]/8 bg-[#edf3f9]/95 backdrop-blur-md">
+        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-3 px-4 sm:gap-6 sm:px-6">
           {/* Zone 1: Single-line Brand Wordmark */}
           <a
             href="#top"
-            className="flex shrink-0 items-center gap-2.5 text-[17px] font-bold tracking-tight text-[#092035] whitespace-nowrap"
+            onClick={() => setMobileMenuOpen(false)}
+            className="flex min-w-0 shrink-0 items-center gap-2 text-[16px] font-bold tracking-tight text-[#092035] whitespace-nowrap sm:gap-2.5 sm:text-[17px]"
           >
-            <svg width="26" height="26" viewBox="0 0 36 36" fill="none" aria-hidden="true">
+            <svg width="24" height="24" viewBox="0 0 36 36" fill="none" aria-hidden="true" className="shrink-0 sm:h-[26px] sm:w-[26px]">
               <path
                 d="M9 9L27 27M27 9L9 27"
                 stroke="#092035"
@@ -271,13 +275,13 @@ export function Storefront({ onNavigateAdmin }: StorefrontProps) {
               <circle cx="9" cy="27" r="3.2" fill="#edf3f9" stroke="#092035" strokeWidth="2.2" />
               <circle cx="27" cy="27" r="3.2" fill="#edf3f9" stroke="#092035" strokeWidth="2.2" />
             </svg>
-            <span>{content.site_name}</span>
+            <span className="truncate">{content.site_name}</span>
           </a>
 
           {/* Zone 2: Clean typographic nav links */}
           <nav
             aria-label="Primary"
-            className="hidden items-center gap-7 text-sm font-medium text-[#3b5268] md:flex"
+            className="hidden items-center gap-6 text-sm font-medium text-[#3b5268] md:flex lg:gap-7"
           >
             <a
               href="#top"
@@ -312,11 +316,14 @@ export function Storefront({ onNavigateAdmin }: StorefrontProps) {
             </button>
           </nav>
 
-          {/* Zone 3: Search trigger + Primary Cart action */}
-          <div className="flex shrink-0 items-center gap-3">
+          {/* Zone 3: Search trigger + Primary Cart action + Mobile menu button */}
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2.5">
             <button
               type="button"
-              onClick={() => setSearchOpen(true)}
+              onClick={() => {
+                setMobileMenuOpen(false);
+                setSearchOpen(true);
+              }}
               aria-label="Search shakes"
               className="flex h-10 w-10 cursor-pointer items-center justify-center rounded-lg text-[#092035] transition-colors hover:bg-[#092035]/8"
             >
@@ -325,53 +332,105 @@ export function Storefront({ onNavigateAdmin }: StorefrontProps) {
             <button
               type="button"
               onClick={() => {
+                setMobileMenuOpen(false);
                 setCheckoutError(null);
                 setCartOpen(true);
               }}
-              className="flex h-10 shrink-0 cursor-pointer items-center gap-2 rounded-lg bg-[#092035] px-4 text-sm font-semibold text-white whitespace-nowrap transition-colors hover:bg-[#143656]"
+              className="flex h-10 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg bg-[#092035] px-3 text-sm font-semibold text-white whitespace-nowrap transition-colors hover:bg-[#143656] sm:gap-2 sm:px-4"
             >
-              <ShoppingBag className="h-4 w-4" />
-              <span>Cart</span>
-              <span className="font-mono text-xs tabular-nums text-white/85">
+              <ShoppingBag className="h-4 w-4 shrink-0" />
+              <span className="hidden sm:inline">Cart</span>
+              <span className="font-mono text-xs tabular-nums text-white/90">
                 ({cartCount})
               </span>
             </button>
+            <button
+              type="button"
+              aria-label={mobileMenuOpen ? 'Close menu' : 'Open menu'}
+              aria-expanded={mobileMenuOpen}
+              onClick={() => setMobileMenuOpen((prev) => !prev)}
+              className="flex h-10 w-10 cursor-pointer items-center justify-center rounded-lg text-[#092035] transition-colors hover:bg-[#092035]/8 md:hidden"
+            >
+              {mobileMenuOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+            </button>
           </div>
         </div>
+
+        {/* Mobile navigation drawer */}
+        {mobileMenuOpen && (
+          <nav
+            aria-label="Mobile"
+            className="border-t border-[#092035]/8 bg-[#edf3f9] px-4 py-3 shadow-sm md:hidden"
+          >
+            <div className="mx-auto flex max-w-6xl flex-col gap-1">
+              <a
+                href="#top"
+                onClick={() => setMobileMenuOpen(false)}
+                className="flex h-11 items-center rounded-lg px-3 text-sm font-semibold text-[#092035] hover:bg-white/75"
+              >
+                Home
+              </a>
+              <a
+                href="#products"
+                onClick={() => setMobileMenuOpen(false)}
+                className="flex h-11 items-center rounded-lg px-3 text-sm font-semibold text-[#092035] hover:bg-white/75"
+              >
+                Products
+              </a>
+              <a
+                href="#science"
+                onClick={() => setMobileMenuOpen(false)}
+                className="flex h-11 items-center rounded-lg px-3 text-sm font-semibold text-[#092035] hover:bg-white/75"
+              >
+                Science
+              </a>
+              <a
+                href="#faq"
+                onClick={() => setMobileMenuOpen(false)}
+                className="flex h-11 items-center rounded-lg px-3 text-sm font-semibold text-[#092035] hover:bg-white/75"
+              >
+                FAQ
+              </a>
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  onNavigateAdmin();
+                }}
+                className="mt-1 flex h-11 cursor-pointer items-center justify-center rounded-lg border border-[#092035]/15 bg-white px-3 text-sm font-semibold text-[#092035] hover:bg-[#e5eef7]"
+              >
+                Admin Portal
+              </button>
+            </div>
+          </nav>
+        )}
       </header>
 
       {/* HERO SECTION */}
       <section id="top" className="hero-backdrop border-b border-[#dce6f0]">
-        <div className="mx-auto grid max-w-6xl grid-cols-1 items-stretch gap-10 px-6 py-14 lg:grid-cols-12 lg:py-20">
+        <div className="mx-auto grid max-w-6xl grid-cols-1 items-stretch gap-7 px-4 py-10 sm:gap-9 sm:px-6 sm:py-14 lg:grid-cols-12 lg:gap-10 lg:py-20">
           <div className="flex flex-col justify-center lg:col-span-5">
             {content.hero_kicker && (
-              <p className="mb-3 text-sm font-medium text-[#3b5268]">
+              <p className="mb-2.5 text-xs font-medium text-[#3b5268] sm:mb-3 sm:text-sm">
                 {content.hero_kicker}
               </p>
             )}
-            <h1 className="mb-5 text-[clamp(2.5rem,4.5vw,3.75rem)] leading-[1.04] tracking-[-0.025em] text-[#092035] [text-wrap:balance]">
+            <h1 className="mb-4 text-[clamp(2.1rem,6vw,3.75rem)] leading-[1.06] tracking-[-0.025em] text-[#092035] [text-wrap:balance] sm:mb-5">
               <span className="block font-normal">{content.hero_title_line1}</span>
               {content.hero_title_line2 && (
                 <span className="block font-extrabold">{content.hero_title_line2}</span>
               )}
             </h1>
-            <p className="mb-8 max-w-md text-[15.5px] leading-relaxed text-[#364f66]">
+            <p className="mb-6 max-w-md text-[15px] leading-relaxed text-[#364f66] sm:mb-8 sm:text-[15.5px]">
               {content.hero_description}
             </p>
-            <div className="flex flex-wrap items-center gap-4">
+            <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:gap-4">
               <a
                 href="#products"
-                className="inline-flex h-11 shrink-0 items-center justify-center rounded-lg bg-[#092035] px-6 text-sm font-semibold text-white whitespace-nowrap transition-colors hover:bg-[#143656]"
+                className="inline-flex h-11 w-full shrink-0 items-center justify-center rounded-lg bg-[#092035] px-6 text-sm font-semibold text-white whitespace-nowrap transition-colors hover:bg-[#143656] sm:w-auto"
               >
                 {content.hero_cta_label}
               </a>
-              <button
-                type="button"
-                onClick={onNavigateAdmin}
-                className="inline-flex h-11 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-[#092035]/20 bg-white/75 px-5 text-sm font-semibold text-[#092035] whitespace-nowrap transition-colors hover:bg-white md:hidden"
-              >
-                Admin Portal
-              </button>
             </div>
           </div>
 
@@ -394,7 +453,7 @@ export function Storefront({ onNavigateAdmin }: StorefrontProps) {
       {/* TRUST STRIP */}
       <div className="bg-[#092035] text-[#e6eff8]">
         <div
-          className="mx-auto grid max-w-6xl grid-cols-2 gap-x-6 gap-y-3 px-6 py-4 text-sm font-medium md:grid-cols-4"
+          className="mx-auto grid max-w-6xl grid-cols-2 gap-x-4 gap-y-2.5 px-4 py-3.5 text-center text-xs font-medium sm:gap-x-6 sm:gap-y-3 sm:px-6 sm:py-4 sm:text-sm md:grid-cols-4 md:text-left"
         >
           {content.trust_items.map((item, idx) => (
             <div key={idx} className="flex items-center justify-center md:justify-start">
@@ -405,15 +464,15 @@ export function Storefront({ onNavigateAdmin }: StorefrontProps) {
       </div>
 
       {/* FEATURED COLLECTION */}
-      <section id="products" className="mx-auto max-w-6xl px-6 py-16 lg:py-20">
-        <div className="mb-10 flex flex-col justify-between gap-5 md:flex-row md:items-end">
+      <section id="products" className="mx-auto max-w-6xl px-4 py-12 sm:px-6 sm:py-16 lg:py-20">
+        <div className="mb-8 flex flex-col justify-between gap-4 sm:mb-10 md:flex-row md:items-end md:gap-5">
           <div>
             {content.products_eyebrow && (
-              <p className="mb-1.5 text-sm font-medium text-[#52687c]">
+              <p className="mb-1.5 text-xs font-medium text-[#52687c] sm:text-sm">
                 {content.products_eyebrow}
               </p>
             )}
-            <h2 className="text-[clamp(1.65rem,2.8vw,2.25rem)] font-normal tracking-[-0.02em] text-[#092035] [text-wrap:balance]">
+            <h2 className="text-[clamp(1.55rem,3vw,2.25rem)] font-normal tracking-[-0.02em] text-[#092035] [text-wrap:balance]">
               {content.products_title_prefix}{' '}
               {content.products_title_accent && (
                 <strong className="font-extrabold">{content.products_title_accent}</strong>
@@ -424,7 +483,7 @@ export function Storefront({ onNavigateAdmin }: StorefrontProps) {
           <div
             role="tablist"
             aria-label="Filter shakes by formula"
-            className="flex flex-wrap items-center gap-1 rounded-lg bg-[#e2ebf4] p-1"
+            className="no-scrollbar flex max-w-full items-center gap-1 overflow-x-auto rounded-lg bg-[#e2ebf4] p-1 sm:w-fit"
           >
             {CATEGORIES.map((cat) => {
               const active = category === cat;
@@ -435,7 +494,7 @@ export function Storefront({ onNavigateAdmin }: StorefrontProps) {
                   role="tab"
                   aria-selected={active}
                   onClick={() => setCategory(cat)}
-                  className={`cursor-pointer rounded-md px-3.5 py-2 text-xs font-semibold whitespace-nowrap transition-colors ${
+                  className={`shrink-0 cursor-pointer rounded-md px-3.5 py-2 text-xs font-semibold whitespace-nowrap transition-colors ${
                     active
                       ? 'bg-white text-[#092035] shadow-sm'
                       : 'text-[#496075] hover:text-[#092035]'
@@ -449,7 +508,7 @@ export function Storefront({ onNavigateAdmin }: StorefrontProps) {
         </div>
 
         {loading ? (
-          <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-5 lg:grid-cols-3 lg:gap-6">
             {[0, 1, 2, 3, 4, 5].map((n) => (
               <div
                 key={n}
@@ -491,7 +550,7 @@ export function Storefront({ onNavigateAdmin }: StorefrontProps) {
             </button>
           </div>
         ) : (
-          <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-5 lg:grid-cols-3 lg:gap-6">
             {filteredProducts.map((product) => {
               const inCartQty =
                 cart.find((c) => c.productId === product.id)?.qty ?? 0;
@@ -546,7 +605,7 @@ export function Storefront({ onNavigateAdmin }: StorefrontProps) {
                     type="button"
                     disabled={soldOut || maxReached}
                     onClick={() => addToCart(product)}
-                    className={`mt-auto flex h-10 w-full cursor-pointer items-center justify-center gap-2 rounded-lg text-sm font-semibold transition-colors disabled:cursor-not-allowed disabled:bg-[#cbd7e3] disabled:text-[#52687c] ${
+                    className={`mt-auto flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-lg text-sm font-semibold transition-colors disabled:cursor-not-allowed disabled:bg-[#cbd7e3] disabled:text-[#52687c] sm:h-10 ${
                       justAdded
                         ? 'bg-[#14532d] text-white'
                         : 'bg-[#092035] text-white hover:bg-[#143656]'
@@ -573,15 +632,15 @@ export function Storefront({ onNavigateAdmin }: StorefrontProps) {
       </section>
 
       {/* WHY RUSHMODA */}
-      <section id="science" className="mx-auto max-w-6xl px-6 py-12 lg:py-16">
-        <div className="grid grid-cols-1 items-center gap-10 lg:grid-cols-12">
+      <section id="science" className="mx-auto max-w-6xl px-4 py-10 sm:px-6 sm:py-12 lg:py-16">
+        <div className="grid grid-cols-1 items-center gap-8 lg:grid-cols-12 lg:gap-10">
           <div className="lg:col-span-5">
             {content.science_eyebrow && (
-              <p className="mb-2 text-sm font-medium text-[#52687c]">
+              <p className="mb-2 text-xs font-medium text-[#52687c] sm:text-sm">
                 {content.science_eyebrow}
               </p>
             )}
-            <h2 className="mb-4 text-[clamp(1.7rem,2.8vw,2.2rem)] leading-[1.15] tracking-[-0.02em] text-[#092035] [text-wrap:balance]">
+            <h2 className="mb-3 text-[clamp(1.6rem,3vw,2.2rem)] leading-[1.15] tracking-[-0.02em] text-[#092035] [text-wrap:balance] sm:mb-4">
               <span className="block font-normal">{content.science_title_line1}</span>
               {content.science_title_line2 && (
                 <span className="block font-extrabold">{content.science_title_line2}</span>
@@ -592,10 +651,10 @@ export function Storefront({ onNavigateAdmin }: StorefrontProps) {
             </p>
           </div>
 
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:col-span-7">
+          <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 sm:gap-4 lg:col-span-7">
             {content.science_stats.map((stat, idx) => (
-              <div key={idx} className="rounded-xl border border-[#dce6f0] bg-white p-6">
-                <p className="mb-2 font-mono text-2xl font-semibold text-[#092035] tabular-nums">
+              <div key={idx} className="rounded-xl border border-[#dce6f0] bg-white p-5 sm:p-6">
+                <p className="mb-1.5 font-mono text-2xl font-semibold text-[#092035] tabular-nums sm:mb-2">
                   {stat.value}
                 </p>
                 <h3 className="mb-1 text-[15px] font-semibold text-[#092035]">
@@ -609,9 +668,9 @@ export function Storefront({ onNavigateAdmin }: StorefrontProps) {
       </section>
 
       {/* DARK LAB BANNER */}
-      <section className="mx-auto max-w-6xl px-6 py-8">
+      <section className="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-8">
         <div className="grid grid-cols-1 items-stretch overflow-hidden rounded-2xl bg-[#092035] text-white lg:grid-cols-12">
-          <div className="relative min-h-[240px] lg:col-span-6">
+          <div className="relative aspect-[16/10] sm:aspect-[16/9] lg:col-span-6 lg:aspect-auto lg:min-h-[260px]">
             <img
               src={labBannerImage}
               alt="Stainless steel shaker bottle and glass beaker in a sports nutrition testing lab"
@@ -624,25 +683,25 @@ export function Storefront({ onNavigateAdmin }: StorefrontProps) {
               className="h-full w-full object-cover object-center"
             />
           </div>
-          <div className="flex flex-col justify-center p-8 lg:col-span-6 lg:p-12">
+          <div className="flex flex-col justify-center p-6 sm:p-8 lg:col-span-6 lg:p-12">
             {content.banner_eyebrow && (
-              <p className="mb-2 text-sm font-medium text-[#a7c0d8]">
+              <p className="mb-2 text-xs font-medium text-[#a7c0d8] sm:text-sm">
                 {content.banner_eyebrow}
               </p>
             )}
-            <h2 className="mb-4 text-[clamp(1.7rem,2.8vw,2.25rem)] leading-[1.14] tracking-[-0.015em] [text-wrap:balance]">
+            <h2 className="mb-3 text-[clamp(1.55rem,3vw,2.25rem)] leading-[1.14] tracking-[-0.015em] [text-wrap:balance] sm:mb-4">
               <span className="block font-normal">{content.banner_title_line1}</span>
               {content.banner_title_line2 && (
                 <span className="block font-extrabold">{content.banner_title_line2}</span>
               )}
             </h2>
-            <p className="mb-7 max-w-md text-[15px] leading-relaxed text-[#c9daea]">
+            <p className="mb-6 max-w-md text-[15px] leading-relaxed text-[#c9daea] sm:mb-7">
               {content.banner_description}
             </p>
             <div>
               <a
                 href="#faq"
-                className="inline-flex h-11 shrink-0 items-center justify-center rounded-lg bg-white px-6 text-sm font-semibold text-[#092035] whitespace-nowrap transition-colors hover:bg-[#e8f0f7]"
+                className="inline-flex h-11 w-full shrink-0 items-center justify-center rounded-lg bg-white px-6 text-sm font-semibold text-[#092035] whitespace-nowrap transition-colors hover:bg-[#e8f0f7] sm:w-auto"
               >
                 {content.banner_cta_label}
               </a>
@@ -653,9 +712,9 @@ export function Storefront({ onNavigateAdmin }: StorefrontProps) {
 
       {/* FAQ SECTION */}
       {content.faqs.length > 0 && (
-        <section id="faq" className="mx-auto max-w-6xl px-6 py-16 lg:py-20">
-          <div className="rounded-2xl border border-[#dce6f0] bg-white p-7 lg:p-10">
-            <h2 className="mb-7 text-[clamp(1.6rem,2.6vw,2.1rem)] font-normal tracking-[-0.02em] text-[#092035]">
+        <section id="faq" className="mx-auto max-w-6xl px-4 py-12 sm:px-6 sm:py-16 lg:py-20">
+          <div className="rounded-2xl border border-[#dce6f0] bg-white p-5 sm:p-7 lg:p-10">
+            <h2 className="mb-5 text-[clamp(1.5rem,2.8vw,2.1rem)] font-normal tracking-[-0.02em] text-[#092035] sm:mb-7">
               {content.faq_title_prefix}{' '}
               {content.faq_title_accent && (
                 <strong className="font-extrabold">{content.faq_title_accent}</strong>
@@ -670,7 +729,7 @@ export function Storefront({ onNavigateAdmin }: StorefrontProps) {
                       type="button"
                       aria-expanded={isOpen}
                       onClick={() => setOpenFaq(isOpen ? null : idx)}
-                      className="flex w-full cursor-pointer items-center justify-between gap-4 py-5 text-left text-[15.5px] font-semibold text-[#092035]"
+                      className="flex w-full cursor-pointer items-center justify-between gap-4 py-4 text-left text-[15px] font-semibold text-[#092035] sm:py-5 sm:text-[15.5px]"
                     >
                       <span>{item.q}</span>
                       <ChevronDown
@@ -680,7 +739,7 @@ export function Storefront({ onNavigateAdmin }: StorefrontProps) {
                       />
                     </button>
                     {isOpen && (
-                      <p className="max-w-3xl pb-5 text-[15px] leading-relaxed text-[#52687c]">
+                      <p className="max-w-3xl pb-4 text-[14.5px] leading-relaxed text-[#52687c] sm:pb-5 sm:text-[15px]">
                         {item.a}
                       </p>
                     )}
@@ -694,9 +753,9 @@ export function Storefront({ onNavigateAdmin }: StorefrontProps) {
 
       {/* FOOTER */}
       <footer className="bg-[#092035] text-[#b9cbe0]">
-        <div className="mx-auto max-w-6xl px-6 py-12">
-          <div className="mb-10 grid grid-cols-1 gap-8 sm:grid-cols-2 lg:grid-cols-4">
-            <div>
+        <div className="mx-auto max-w-6xl px-4 py-10 sm:px-6 sm:py-12">
+          <div className="mb-8 grid grid-cols-2 gap-x-6 gap-y-8 sm:mb-10 lg:grid-cols-4">
+            <div className="col-span-2 lg:col-span-1">
               <p className="mb-2 text-base font-bold text-white">{content.site_name}</p>
               <p className="text-sm leading-relaxed text-[#92aac2]">
                 {content.footer_tagline}
@@ -772,7 +831,7 @@ export function Storefront({ onNavigateAdmin }: StorefrontProps) {
       {toast && (
         <div
           role="status"
-          className="fixed bottom-6 left-1/2 z-50 -translate-x-1/2 rounded-lg bg-[#092035] px-4 py-2.5 text-sm font-medium text-white shadow-lg"
+          className="fixed bottom-4 left-1/2 z-50 w-[min(92vw,420px)] -translate-x-1/2 rounded-lg bg-[#092035] px-4 py-2.5 text-center text-sm font-medium text-white shadow-lg sm:bottom-6 sm:w-auto"
         >
           {toast}
         </div>
@@ -795,31 +854,31 @@ export function Storefront({ onNavigateAdmin }: StorefrontProps) {
           role="dialog"
           aria-modal="true"
           aria-label="Search shakes"
-          className="fixed top-[14%] left-1/2 z-50 w-[min(520px,92vw)] -translate-x-1/2 rounded-2xl border border-[#dce6f0] bg-white p-5 shadow-[0_24px_48px_rgba(9,32,53,0.2)]"
+          className="fixed inset-x-3 top-5 z-50 flex max-h-[calc(100dvh-2.5rem)] flex-col rounded-2xl border border-[#dce6f0] bg-white p-4 shadow-[0_24px_48px_rgba(9,32,53,0.2)] sm:inset-x-auto sm:top-[12%] sm:left-1/2 sm:w-[min(520px,92vw)] sm:-translate-x-1/2 sm:p-5"
         >
-          <div className="mb-3 flex items-center justify-between">
+          <div className="mb-3 flex shrink-0 items-center justify-between">
             <h2 className="text-base font-bold text-[#092035]">Search Shakes</h2>
             <button
               type="button"
               onClick={() => setSearchOpen(false)}
               aria-label="Close search"
-              className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg text-[#52687c] hover:bg-[#edf3f9] hover:text-[#092035]"
+              className="flex h-10 w-10 cursor-pointer items-center justify-center rounded-lg text-[#52687c] hover:bg-[#edf3f9] hover:text-[#092035] sm:h-9 sm:w-9"
             >
               <X className="h-5 w-5" />
             </button>
           </div>
-          <div className="relative mb-4">
+          <div className="relative mb-3 shrink-0 sm:mb-4">
             <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-[#52687c]" />
             <input
               type="text"
               autoFocus
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search by flavor, formula, or protein highlight..."
-              className="h-11 w-full rounded-lg border border-[#cbd9e8] bg-[#f8fbff] pr-4 pl-10 text-sm text-[#092035] focus:border-[#143656] focus:bg-white focus:outline-none"
+              placeholder="Search by flavor, formula, or highlight..."
+              className="h-11 w-full rounded-lg border border-[#cbd9e8] bg-[#f8fbff] pr-4 pl-10 text-base text-[#092035] focus:border-[#143656] focus:bg-white focus:outline-none sm:text-sm"
             />
           </div>
-          <div className="max-h-72 space-y-2 overflow-y-auto">
+          <div className="min-h-0 flex-1 space-y-2 overflow-y-auto">
             {searching ? (
               <p className="py-6 text-center text-sm text-[#52687c]">Searching catalog…</p>
             ) : searchResults.length === 0 ? (
@@ -874,11 +933,11 @@ export function Storefront({ onNavigateAdmin }: StorefrontProps) {
         role="dialog"
         aria-modal="true"
         aria-label="Your shake cart"
-        className={`fixed top-0 right-0 z-50 flex h-full w-[min(430px,100vw)] flex-col bg-white shadow-[-16px_0_40px_rgba(9,32,53,0.16)] transition-transform duration-200 ${
+        className={`fixed top-0 right-0 z-50 flex h-[100dvh] w-full flex-col bg-white shadow-[-16px_0_40px_rgba(9,32,53,0.16)] transition-transform duration-200 sm:w-[430px] ${
           cartOpen ? 'translate-x-0' : 'pointer-events-none translate-x-full'
         }`}
       >
-        <div className="flex items-center justify-between border-b border-[#e4ecf4] px-6 py-4">
+        <div className="flex shrink-0 items-center justify-between border-b border-[#e4ecf4] px-4 py-3.5 sm:px-6 sm:py-4">
           <h2 className="text-base font-bold text-[#092035]">
             Your Shake Cart{' '}
             <span className="font-mono text-sm font-normal text-[#52687c] tabular-nums">
@@ -889,208 +948,211 @@ export function Storefront({ onNavigateAdmin }: StorefrontProps) {
             type="button"
             onClick={() => setCartOpen(false)}
             aria-label="Close cart"
-            className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg text-[#52687c] hover:bg-[#edf3f9] hover:text-[#092035]"
+            className="flex h-10 w-10 cursor-pointer items-center justify-center rounded-lg text-[#52687c] hover:bg-[#edf3f9] hover:text-[#092035] sm:h-9 sm:w-9"
           >
             <X className="h-5 w-5" />
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto px-6 py-5">
-          {receipt ? (
-            <div className="rounded-xl border border-[#cde5d6] bg-[#f4fbf6] p-5">
-              <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-full bg-[#166534] text-white">
-                <Check className="h-5 w-5" />
+        {/* Scrollable combined body so checkout form never crushes items on short mobile viewports */}
+        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+          <div className="flex-1 px-4 py-4 sm:px-6 sm:py-5">
+            {receipt ? (
+              <div className="rounded-xl border border-[#cde5d6] bg-[#f4fbf6] p-5">
+                <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-full bg-[#166534] text-white">
+                  <Check className="h-5 w-5" />
+                </div>
+                <h3 className="mb-1 text-lg font-bold text-[#092035]">
+                  Order #{receipt.orderId} Confirmed
+                </h3>
+                <p className="mb-4 text-sm text-[#355a44]">
+                  Thank you, {receipt.customerName}. Your shakes are reserved and preparing for
+                  dispatch to {receipt.shippingAddress}.
+                </p>
+                <div className="space-y-2 border-y border-[#cde5d6] py-3 text-sm">
+                  {receipt.items.map((item) => (
+                    <div key={item.productName} className="flex justify-between gap-2">
+                      <span className="text-[#092035]">
+                        {item.quantity}× {item.productName}
+                      </span>
+                      <span className="font-mono tabular-nums text-[#092035]">
+                        ${(item.quantity * item.unitPrice).toFixed(2)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+                <div className="mt-3 mb-5 flex justify-between text-sm font-bold text-[#092035]">
+                  <span>Total Paid</span>
+                  <span className="font-mono tabular-nums">
+                    ${receipt.totalAmount.toFixed(2)}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setReceipt(null);
+                    setCartOpen(false);
+                  }}
+                  className="h-11 w-full cursor-pointer rounded-lg bg-[#092035] text-sm font-semibold text-white hover:bg-[#143656]"
+                >
+                  Continue Shopping
+                </button>
               </div>
-              <h3 className="mb-1 text-lg font-bold text-[#092035]">
-                Order #{receipt.orderId} Confirmed
-              </h3>
-              <p className="mb-4 text-sm text-[#355a44]">
-                Thank you, {receipt.customerName}. Your shakes are reserved and preparing for
-                dispatch to {receipt.shippingAddress}.
-              </p>
-              <div className="space-y-2 border-y border-[#cde5d6] py-3 text-sm">
-                {receipt.items.map((item) => (
-                  <div key={item.productName} className="flex justify-between gap-2">
-                    <span className="text-[#092035]">
-                      {item.quantity}× {item.productName}
-                    </span>
-                    <span className="font-mono tabular-nums text-[#092035]">
-                      ${(item.quantity * item.unitPrice).toFixed(2)}
+            ) : cart.length === 0 ? (
+              <div className="flex h-full flex-col items-center justify-center py-14 text-center">
+                <ShoppingBag className="mb-3 h-10 w-10 text-[#9db0c2]" />
+                <p className="mb-1 text-sm font-semibold text-[#092035]">Your cart is empty</p>
+                <p className="mb-5 text-sm text-[#52687c]">
+                  Add any protein shake to start your order.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setCartOpen(false)}
+                  className="h-11 cursor-pointer rounded-lg bg-[#092035] px-5 text-sm font-semibold text-white hover:bg-[#143656] sm:h-10"
+                >
+                  Browse Shakes
+                </button>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {remainingForFreeShipping > 0 ? (
+                  <p className="text-xs text-[#52687c]">
+                    Add{' '}
+                    <span className="font-mono font-semibold text-[#092035] tabular-nums">
+                      ${remainingForFreeShipping.toFixed(2)}
+                    </span>{' '}
+                    more for free delivery.
+                  </p>
+                ) : (
+                  <p className="text-xs font-medium text-[#166534]">
+                    Your order qualifies for free tracked delivery.
+                  </p>
+                )}
+
+                {cart.map((item) => (
+                  <div
+                    key={item.productId}
+                    className="flex items-center gap-3 rounded-xl border border-[#e4ecf4] bg-[#f8fbff] p-3"
+                  >
+                    <div className="h-14 w-14 shrink-0 overflow-hidden rounded-lg bg-white">
+                      <BottleVisual
+                        name={item.name}
+                        label={item.label}
+                        badge=""
+                        capColor={item.cap_color}
+                        imageUrl={item.image_url}
+                        compact
+                      />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm font-semibold text-[#092035]">{item.name}</p>
+                      <p className="font-mono text-xs text-[#52687c] tabular-nums">
+                        ${item.price.toFixed(2)} each
+                      </p>
+                      <div className="mt-2 flex items-center gap-2">
+                        <div className="flex items-center rounded-md border border-[#d2dfec] bg-white">
+                          <button
+                            type="button"
+                            aria-label={`Decrease quantity of ${item.name}`}
+                            onClick={() => updateCartQty(item.productId, -1)}
+                            className="flex h-9 w-9 cursor-pointer items-center justify-center text-[#092035] hover:bg-[#edf3f9] sm:h-7 sm:w-7"
+                          >
+                            <Minus className="h-3.5 w-3.5" />
+                          </button>
+                          <span className="w-7 text-center font-mono text-xs font-semibold tabular-nums">
+                            {item.qty}
+                          </span>
+                          <button
+                            type="button"
+                            aria-label={`Increase quantity of ${item.name}`}
+                            onClick={() => updateCartQty(item.productId, 1)}
+                            className="flex h-9 w-9 cursor-pointer items-center justify-center text-[#092035] hover:bg-[#edf3f9] sm:h-7 sm:w-7"
+                          >
+                            <Plus className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                        <button
+                          type="button"
+                          aria-label={`Remove ${item.name}`}
+                          onClick={() => removeCartItem(item.productId)}
+                          className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-md text-[#6b8197] hover:bg-[#fee2e2] hover:text-[#991b1b] sm:h-7 sm:w-7"
+                        >
+                          <Trash2 className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                    <span className="shrink-0 font-mono text-sm font-semibold text-[#092035] tabular-nums">
+                      ${(item.qty * item.price).toFixed(2)}
                     </span>
                   </div>
                 ))}
               </div>
-              <div className="mt-3 mb-5 flex justify-between text-sm font-bold text-[#092035]">
-                <span>Total Paid</span>
-                <span className="font-mono tabular-nums">
-                  ${receipt.totalAmount.toFixed(2)}
+            )}
+          </div>
+
+          {!receipt && cart.length > 0 && (
+            <form
+              onSubmit={handleCheckout}
+              className="shrink-0 space-y-2.5 border-t border-[#e4ecf4] bg-[#f8fbff] px-4 py-4 sm:px-6"
+            >
+              <div className="flex items-baseline justify-between pb-1">
+                <span className="text-sm font-semibold text-[#092035]">Subtotal</span>
+                <span className="font-mono text-base font-bold text-[#092035] tabular-nums">
+                  ${cartSubtotal.toFixed(2)}
                 </span>
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setReceipt(null);
-                  setCartOpen(false);
-                }}
-                className="h-10 w-full cursor-pointer rounded-lg bg-[#092035] text-sm font-semibold text-white hover:bg-[#143656]"
-              >
-                Continue Shopping
-              </button>
-            </div>
-          ) : cart.length === 0 ? (
-            <div className="flex h-full flex-col items-center justify-center py-14 text-center">
-              <ShoppingBag className="mb-3 h-10 w-10 text-[#9db0c2]" />
-              <p className="mb-1 text-sm font-semibold text-[#092035]">Your cart is empty</p>
-              <p className="mb-5 text-sm text-[#52687c]">
-                Add any protein shake to start your order.
-              </p>
-              <button
-                type="button"
-                onClick={() => setCartOpen(false)}
-                className="h-10 cursor-pointer rounded-lg bg-[#092035] px-5 text-sm font-semibold text-white hover:bg-[#143656]"
-              >
-                Browse Shakes
-              </button>
-            </div>
-          ) : (
-            <div className="space-y-3">
-              {remainingForFreeShipping > 0 ? (
-                <p className="text-xs text-[#52687c]">
-                  Add{' '}
-                  <span className="font-mono font-semibold text-[#092035] tabular-nums">
-                    ${remainingForFreeShipping.toFixed(2)}
-                  </span>{' '}
-                  more for free delivery.
-                </p>
-              ) : (
-                <p className="text-xs font-medium text-[#166534]">
-                  Your order qualifies for free tracked delivery.
+              <input
+                type="text"
+                required
+                value={customerName}
+                onChange={(e) => setCustomerName(e.target.value)}
+                placeholder="Full Name"
+                className="h-10 w-full rounded-lg border border-[#cbd9e8] bg-white px-3 text-base text-[#092035] focus:border-[#143656] focus:outline-none sm:text-sm"
+              />
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                <input
+                  type="email"
+                  required
+                  value={customerEmail}
+                  onChange={(e) => setCustomerEmail(e.target.value)}
+                  placeholder="Email Address"
+                  className="h-10 w-full rounded-lg border border-[#cbd9e8] bg-white px-3 text-base text-[#092035] focus:border-[#143656] focus:outline-none sm:text-sm"
+                />
+                <input
+                  type="tel"
+                  required
+                  value={customerPhone}
+                  onChange={(e) => setCustomerPhone(e.target.value)}
+                  placeholder="Phone Number"
+                  className="h-10 w-full rounded-lg border border-[#cbd9e8] bg-white px-3 text-base text-[#092035] focus:border-[#143656] focus:outline-none sm:text-sm"
+                />
+              </div>
+              <input
+                type="text"
+                required
+                value={shippingAddress}
+                onChange={(e) => setShippingAddress(e.target.value)}
+                placeholder="Delivery Address or Gym Location"
+                className="h-10 w-full rounded-lg border border-[#cbd9e8] bg-white px-3 text-base text-[#092035] focus:border-[#143656] focus:outline-none sm:text-sm"
+              />
+              {checkoutError && (
+                <p className="rounded-lg bg-[#fee2e2] px-3 py-2 text-xs font-medium text-[#991b1b]">
+                  {checkoutError}
                 </p>
               )}
-
-              {cart.map((item) => (
-                <div
-                  key={item.productId}
-                  className="flex items-center gap-3 rounded-xl border border-[#e4ecf4] bg-[#f8fbff] p-3"
-                >
-                  <div className="h-14 w-14 shrink-0 overflow-hidden rounded-lg bg-white">
-                    <BottleVisual
-                      name={item.name}
-                      label={item.label}
-                      badge=""
-                      capColor={item.cap_color}
-                      imageUrl={item.image_url}
-                      compact
-                    />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-semibold text-[#092035]">{item.name}</p>
-                    <p className="font-mono text-xs text-[#52687c] tabular-nums">
-                      ${item.price.toFixed(2)} each
-                    </p>
-                    <div className="mt-2 flex items-center gap-2">
-                      <div className="flex items-center rounded-md border border-[#d2dfec] bg-white">
-                        <button
-                          type="button"
-                          aria-label={`Decrease quantity of ${item.name}`}
-                          onClick={() => updateCartQty(item.productId, -1)}
-                          className="flex h-7 w-7 cursor-pointer items-center justify-center text-[#092035] hover:bg-[#edf3f9]"
-                        >
-                          <Minus className="h-3.5 w-3.5" />
-                        </button>
-                        <span className="w-7 text-center font-mono text-xs font-semibold tabular-nums">
-                          {item.qty}
-                        </span>
-                        <button
-                          type="button"
-                          aria-label={`Increase quantity of ${item.name}`}
-                          onClick={() => updateCartQty(item.productId, 1)}
-                          className="flex h-7 w-7 cursor-pointer items-center justify-center text-[#092035] hover:bg-[#edf3f9]"
-                        >
-                          <Plus className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                      <button
-                        type="button"
-                        aria-label={`Remove ${item.name}`}
-                        onClick={() => removeCartItem(item.productId)}
-                        className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-[#6b8197] hover:bg-[#fee2e2] hover:text-[#991b1b]"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  </div>
-                  <span className="shrink-0 font-mono text-sm font-semibold text-[#092035] tabular-nums">
-                    ${(item.qty * item.price).toFixed(2)}
-                  </span>
-                </div>
-              ))}
-            </div>
+              <button
+                type="submit"
+                disabled={submittingOrder}
+                className="h-11 w-full cursor-pointer rounded-lg bg-[#092035] text-sm font-semibold text-white transition-colors hover:bg-[#143656] disabled:cursor-not-allowed disabled:opacity-65"
+              >
+                {submittingOrder ? 'Placing order…' : 'Place Order'}
+              </button>
+              <p className="text-center text-[11.5px] text-[#52687c]">
+                Pay on delivery · Prices and stock verified on the server
+              </p>
+            </form>
           )}
         </div>
-
-        {!receipt && cart.length > 0 && (
-          <form
-            onSubmit={handleCheckout}
-            className="space-y-2.5 border-t border-[#e4ecf4] bg-[#f8fbff] px-6 py-4"
-          >
-            <div className="flex items-baseline justify-between pb-1">
-              <span className="text-sm font-semibold text-[#092035]">Subtotal</span>
-              <span className="font-mono text-base font-bold text-[#092035] tabular-nums">
-                ${cartSubtotal.toFixed(2)}
-              </span>
-            </div>
-            <input
-              type="text"
-              required
-              value={customerName}
-              onChange={(e) => setCustomerName(e.target.value)}
-              placeholder="Full Name"
-              className="h-10 w-full rounded-lg border border-[#cbd9e8] bg-white px-3 text-sm text-[#092035] focus:border-[#143656] focus:outline-none"
-            />
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-              <input
-                type="email"
-                required
-                value={customerEmail}
-                onChange={(e) => setCustomerEmail(e.target.value)}
-                placeholder="Email Address"
-                className="h-10 w-full rounded-lg border border-[#cbd9e8] bg-white px-3 text-sm text-[#092035] focus:border-[#143656] focus:outline-none"
-              />
-              <input
-                type="tel"
-                required
-                value={customerPhone}
-                onChange={(e) => setCustomerPhone(e.target.value)}
-                placeholder="Phone Number"
-                className="h-10 w-full rounded-lg border border-[#cbd9e8] bg-white px-3 text-sm text-[#092035] focus:border-[#143656] focus:outline-none"
-              />
-            </div>
-            <input
-              type="text"
-              required
-              value={shippingAddress}
-              onChange={(e) => setShippingAddress(e.target.value)}
-              placeholder="Delivery Address or Gym Location"
-              className="h-10 w-full rounded-lg border border-[#cbd9e8] bg-white px-3 text-sm text-[#092035] focus:border-[#143656] focus:outline-none"
-            />
-            {checkoutError && (
-              <p className="rounded-lg bg-[#fee2e2] px-3 py-2 text-xs font-medium text-[#991b1b]">
-                {checkoutError}
-              </p>
-            )}
-            <button
-              type="submit"
-              disabled={submittingOrder}
-              className="h-11 w-full cursor-pointer rounded-lg bg-[#092035] text-sm font-semibold text-white transition-colors hover:bg-[#143656] disabled:cursor-not-allowed disabled:opacity-65"
-            >
-              {submittingOrder ? 'Placing order…' : 'Place Order'}
-            </button>
-            <p className="text-center text-[11.5px] text-[#52687c]">
-              Pay on delivery · Prices and stock verified on the server
-            </p>
-          </form>
-        )}
       </aside>
     </div>
   );

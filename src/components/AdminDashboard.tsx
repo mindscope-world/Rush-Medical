@@ -437,8 +437,8 @@ export function AdminDashboard({
     const isSetup = authStatus?.mode === 'setup';
 
     return (
-      <div className="flex min-h-screen flex-col items-center justify-center bg-[#edf3f9] px-6 py-12">
-        <div className="w-full max-w-md rounded-2xl border border-[#dce6f0] bg-white p-8 shadow-[0_12px_32px_rgba(9,32,53,0.08)]">
+      <div className="flex min-h-screen flex-col items-center justify-center bg-[#edf3f9] px-4 py-8 sm:px-6 sm:py-12">
+        <div className="w-full max-w-md rounded-2xl border border-[#dce6f0] bg-white p-6 shadow-[0_12px_32px_rgba(9,32,53,0.08)] sm:p-8">
           <div className="mb-6 flex items-center justify-between">
             <span className="text-base font-bold tracking-tight text-[#092035]">
               RushModa
@@ -484,7 +484,7 @@ export function AdminDashboard({
                   value={formUser}
                   onChange={(e) => setFormUser(e.target.value)}
                   placeholder="e.g. storeadmin"
-                  className="h-11 w-full rounded-lg border border-[#cbd9e8] bg-[#f8fbff] px-3.5 text-sm text-[#092035] focus:border-[#143656] focus:bg-white focus:outline-none"
+                  className="h-11 w-full rounded-lg border border-[#cbd9e8] bg-[#f8fbff] px-3.5 text-base text-[#092035] focus:border-[#143656] focus:bg-white focus:outline-none sm:text-sm"
                 />
               </div>
               <div>
@@ -498,7 +498,7 @@ export function AdminDashboard({
                   value={formPass}
                   onChange={(e) => setFormPass(e.target.value)}
                   placeholder="At least 8 characters"
-                  className="h-11 w-full rounded-lg border border-[#cbd9e8] bg-[#f8fbff] px-3.5 text-sm text-[#092035] focus:border-[#143656] focus:bg-white focus:outline-none"
+                  className="h-11 w-full rounded-lg border border-[#cbd9e8] bg-[#f8fbff] px-3.5 text-base text-[#092035] focus:border-[#143656] focus:bg-white focus:outline-none sm:text-sm"
                 />
               </div>
               <div>
@@ -512,7 +512,7 @@ export function AdminDashboard({
                   value={formConfirm}
                   onChange={(e) => setFormConfirm(e.target.value)}
                   placeholder="Re-enter password"
-                  className="h-11 w-full rounded-lg border border-[#cbd9e8] bg-[#f8fbff] px-3.5 text-sm text-[#092035] focus:border-[#143656] focus:bg-white focus:outline-none"
+                  className="h-11 w-full rounded-lg border border-[#cbd9e8] bg-[#f8fbff] px-3.5 text-base text-[#092035] focus:border-[#143656] focus:bg-white focus:outline-none sm:text-sm"
                 />
               </div>
               <button
@@ -549,7 +549,7 @@ export function AdminDashboard({
                   value={formUser}
                   onChange={(e) => setFormUser(e.target.value)}
                   autoComplete="username"
-                  className="h-11 w-full rounded-lg border border-[#cbd9e8] bg-[#f8fbff] px-3.5 text-sm text-[#092035] focus:border-[#143656] focus:bg-white focus:outline-none"
+                  className="h-11 w-full rounded-lg border border-[#cbd9e8] bg-[#f8fbff] px-3.5 text-base text-[#092035] focus:border-[#143656] focus:bg-white focus:outline-none sm:text-sm"
                 />
               </div>
               <div>
@@ -562,7 +562,7 @@ export function AdminDashboard({
                   value={formPass}
                   onChange={(e) => setFormPass(e.target.value)}
                   autoComplete="current-password"
-                  className="h-11 w-full rounded-lg border border-[#cbd9e8] bg-[#f8fbff] px-3.5 text-sm text-[#092035] focus:border-[#143656] focus:bg-white focus:outline-none"
+                  className="h-11 w-full rounded-lg border border-[#cbd9e8] bg-[#f8fbff] px-3.5 text-base text-[#092035] focus:border-[#143656] focus:bg-white focus:outline-none sm:text-sm"
                 />
               </div>
               <button
@@ -583,8 +583,8 @@ export function AdminDashboard({
   return (
     <div className="min-h-screen bg-[#edf3f9] text-[#0c2338]">
       <header className="sticky top-0 z-30 border-b border-white/10 bg-[#092035] text-white">
-        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-6 px-6">
-          <div className="flex min-w-0 items-center gap-3">
+        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-3 px-4 sm:gap-6 sm:px-6">
+          <div className="flex min-w-0 items-center gap-2 sm:gap-3">
             <span className="shrink-0 text-base font-bold tracking-tight whitespace-nowrap">
               RushModa
             </span>
@@ -596,22 +596,23 @@ export function AdminDashboard({
             </span>
           </div>
 
-          <div className="flex shrink-0 items-center gap-3">
+          <div className="flex shrink-0 items-center gap-2 sm:gap-3">
             {username && (
               <span className="hidden text-xs text-white/75 md:inline">{username}</span>
             )}
             <button
               type="button"
               onClick={onNavigateStore}
-              className="flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-white/20 px-3.5 text-xs font-semibold text-white whitespace-nowrap hover:bg-white/10"
+              className="flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-white/20 px-2.5 text-xs font-semibold text-white whitespace-nowrap hover:bg-white/10 sm:px-3.5"
             >
               <ArrowLeft className="h-3.5 w-3.5" />
-              <span>Storefront</span>
+              <span className="hidden sm:inline">Storefront</span>
+              <span className="sm:hidden">Store</span>
             </button>
             <button
               type="button"
               onClick={onLogout}
-              className="flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg bg-white px-3.5 text-xs font-semibold text-[#092035] whitespace-nowrap hover:bg-[#e8f0f7]"
+              className="flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg bg-white px-2.5 text-xs font-semibold text-[#092035] whitespace-nowrap hover:bg-[#e8f0f7] sm:px-3.5"
             >
               <LogOut className="h-3.5 w-3.5" />
               <span>Logout</span>
@@ -620,7 +621,7 @@ export function AdminDashboard({
         </div>
       </header>
 
-      <main className="mx-auto max-w-6xl px-6 py-8">
+      <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-8">
         {notice && (
           <div
             role="status"
@@ -630,12 +631,12 @@ export function AdminDashboard({
           </div>
         )}
         {dataError && (
-          <div className="mb-5 flex items-center justify-between gap-4 rounded-lg border border-[#fecaca] bg-[#fef2f2] px-4 py-2.5 text-sm text-[#991b1b]">
-            <span>{dataError}</span>
+          <div className="mb-5 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#fecaca] bg-[#fef2f2] px-4 py-2.5 text-sm text-[#991b1b] sm:gap-4">
+            <span className="min-w-0 flex-1">{dataError}</span>
             <button
               type="button"
               onClick={() => setDataError(null)}
-              className="cursor-pointer font-semibold underline"
+              className="shrink-0 cursor-pointer font-semibold underline"
             >
               Dismiss
             </button>
@@ -643,35 +644,35 @@ export function AdminDashboard({
         )}
 
         {/* KPI STRIP */}
-        <section className="mb-7 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <div className="rounded-xl border border-[#dce6f0] bg-white p-5">
-            <p className="mb-1.5 text-xs font-medium text-[#52687c]">Total Revenue</p>
-            <p className="font-mono text-2xl font-bold text-[#092035] tabular-nums">
+        <section className="mb-6 grid grid-cols-2 gap-3 sm:mb-7 sm:gap-4 lg:grid-cols-4">
+          <div className="rounded-xl border border-[#dce6f0] bg-white p-4 sm:p-5">
+            <p className="mb-1 text-xs font-medium text-[#52687c] sm:mb-1.5">Total Revenue</p>
+            <p className="font-mono text-xl font-bold text-[#092035] tabular-nums sm:text-2xl">
               ${stats ? stats.revenue.toFixed(2) : '0.00'}
             </p>
-            <p className="mt-1 text-xs text-[#647b91]">Excluding cancelled orders</p>
+            <p className="mt-1 text-[11px] text-[#647b91] sm:text-xs">Excluding cancelled</p>
           </div>
-          <div className="rounded-xl border border-[#dce6f0] bg-white p-5">
-            <p className="mb-1.5 text-xs font-medium text-[#52687c]">Total Orders</p>
-            <p className="font-mono text-2xl font-bold text-[#092035] tabular-nums">
+          <div className="rounded-xl border border-[#dce6f0] bg-white p-4 sm:p-5">
+            <p className="mb-1 text-xs font-medium text-[#52687c] sm:mb-1.5">Total Orders</p>
+            <p className="font-mono text-xl font-bold text-[#092035] tabular-nums sm:text-2xl">
               {stats ? stats.totalOrders : 0}
             </p>
-            <p className="mt-1 text-xs text-[#647b91]">All time store orders</p>
+            <p className="mt-1 text-[11px] text-[#647b91] sm:text-xs">All time orders</p>
           </div>
-          <div className="rounded-xl border border-[#dce6f0] bg-white p-5">
-            <p className="mb-1.5 text-xs font-medium text-[#52687c]">Pending Orders</p>
-            <p className="font-mono text-2xl font-bold text-[#092035] tabular-nums">
+          <div className="rounded-xl border border-[#dce6f0] bg-white p-4 sm:p-5">
+            <p className="mb-1 text-xs font-medium text-[#52687c] sm:mb-1.5">Pending Orders</p>
+            <p className="font-mono text-xl font-bold text-[#092035] tabular-nums sm:text-2xl">
               {stats ? stats.pendingOrders : 0}
             </p>
-            <p className="mt-1 text-xs text-[#647b91]">Awaiting fulfillment</p>
+            <p className="mt-1 text-[11px] text-[#647b91] sm:text-xs">Awaiting fulfillment</p>
           </div>
-          <div className="rounded-xl border border-[#dce6f0] bg-white p-5">
-            <p className="mb-1.5 text-xs font-medium text-[#52687c]">Active Shakes</p>
-            <p className="font-mono text-2xl font-bold text-[#092035] tabular-nums">
+          <div className="rounded-xl border border-[#dce6f0] bg-white p-4 sm:p-5">
+            <p className="mb-1 text-xs font-medium text-[#52687c] sm:mb-1.5">Active Shakes</p>
+            <p className="font-mono text-xl font-bold text-[#092035] tabular-nums sm:text-2xl">
               {stats ? stats.totalProducts : 0}
             </p>
             <p
-              className={`mt-1 text-xs ${
+              className={`mt-1 text-[11px] sm:text-xs ${
                 stats && stats.lowStock > 0
                   ? 'font-semibold text-[#b45309]'
                   : 'text-[#647b91]'
@@ -683,8 +684,8 @@ export function AdminDashboard({
         </section>
 
         {/* TABS */}
-        <div className="mb-5 flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-1 rounded-lg bg-[#e0eaf4] p-1">
+        <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="no-scrollbar flex max-w-full items-center gap-1 overflow-x-auto rounded-lg bg-[#e0eaf4] p-1">
             <button
               type="button"
               onClick={() => setActiveTab('products')}
@@ -735,7 +736,7 @@ export function AdminDashboard({
             type="button"
             onClick={loadDashboard}
             disabled={dataLoading}
-            className="flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-[#d2dfec] bg-white px-3.5 text-xs font-semibold text-[#092035] hover:bg-[#f4f7fb] disabled:opacity-60"
+            className="flex h-9 shrink-0 cursor-pointer items-center justify-center gap-1.5 self-start rounded-lg border border-[#d2dfec] bg-white px-3.5 text-xs font-semibold text-[#092035] whitespace-nowrap hover:bg-[#f4f7fb] disabled:opacity-60 sm:self-auto"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${dataLoading ? 'animate-spin' : ''}`} />
             <span>Refresh</span>
@@ -745,29 +746,114 @@ export function AdminDashboard({
         {/* PRODUCTS TAB */}
         {activeTab === 'products' ? (
           <section className="overflow-hidden rounded-xl border border-[#dce6f0] bg-white">
-            <div className="flex flex-col justify-between gap-4 border-b border-[#e4ecf4] p-5 sm:flex-row sm:items-center">
-              <div className="relative w-full max-w-xs">
+            <div className="flex flex-col justify-between gap-3 border-b border-[#e4ecf4] p-4 sm:flex-row sm:items-center sm:gap-4 sm:p-5">
+              <div className="relative w-full sm:max-w-xs">
                 <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#647b91]" />
                 <input
                   type="text"
                   value={productQuery}
                   onChange={(e) => setProductQuery(e.target.value)}
                   placeholder="Filter shakes..."
-                  className="h-9 w-full rounded-lg border border-[#cbd9e8] bg-[#f8fbff] pr-3 pl-9 text-sm text-[#092035] focus:border-[#143656] focus:bg-white focus:outline-none"
+                  className="h-10 w-full rounded-lg border border-[#cbd9e8] bg-[#f8fbff] pr-3 pl-9 text-base text-[#092035] focus:border-[#143656] focus:bg-white focus:outline-none sm:h-9 sm:text-sm"
                 />
               </div>
               <button
                 type="button"
                 onClick={openAddModal}
-                className="flex h-9 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-[#092035] px-4 text-sm font-semibold text-white whitespace-nowrap hover:bg-[#143656]"
+                className="flex h-10 w-full shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-[#092035] px-4 text-sm font-semibold text-white whitespace-nowrap hover:bg-[#143656] sm:h-9 sm:w-auto"
               >
                 <Plus className="h-4 w-4" />
                 <span>Add New Shake</span>
               </button>
             </div>
 
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[740px] border-collapse text-left text-sm">
+            {/* Mobile card list */}
+            <div className="divide-y divide-[#edf2f7] md:hidden">
+              {dataLoading && products.length === 0 ? (
+                [0, 1, 2].map((i) => (
+                  <div key={i} className="p-4">
+                    <div className="h-16 animate-pulse rounded-lg bg-[#eef3f8]" />
+                  </div>
+                ))
+              ) : filteredProducts.length === 0 ? (
+                <p className="px-4 py-10 text-center text-sm text-[#52687c]">
+                  No shakes found. Add a product to populate the storefront.
+                </p>
+              ) : (
+                filteredProducts.map((p) => (
+                  <div key={p.id} className="space-y-3 p-4">
+                    <div className="flex items-start gap-3">
+                      <button
+                        type="button"
+                        onClick={() => openEditModal(p)}
+                        title="Change product image"
+                        aria-label={`Change image for ${p.name}`}
+                        className="relative h-14 w-14 shrink-0 cursor-pointer overflow-hidden rounded-lg border border-[#e4ecf4] bg-[#f4f7fb]"
+                      >
+                        <BottleVisual
+                          name={p.name}
+                          label={p.label}
+                          badge={p.badge}
+                          capColor={p.cap_color}
+                          imageUrl={p.image_url}
+                          compact
+                        />
+                        <span className="absolute right-0.5 bottom-0.5 flex h-5 w-5 items-center justify-center rounded bg-[#092035]/80 text-white">
+                          <Camera className="h-3 w-3" />
+                        </span>
+                      </button>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-baseline justify-between gap-2">
+                          <p className="truncate font-semibold text-[#092035]">{p.name}</p>
+                          <span className="shrink-0 font-mono text-sm font-semibold text-[#092035] tabular-nums">
+                            ${Number(p.price).toFixed(2)}
+                          </span>
+                        </div>
+                        <p className="mt-0.5 text-xs text-[#52687c]">
+                          <span className="font-medium text-[#0c2338]">{p.badge}</span> · {p.sub}
+                        </p>
+                        <div className="mt-1 flex items-center gap-3 text-xs">
+                          <span className="font-mono text-[#3b5268]">{p.label}</span>
+                          <span
+                            className={`font-mono tabular-nums ${
+                              p.stock === 0
+                                ? 'font-semibold text-[#991b1b]'
+                                : p.stock <= 10
+                                  ? 'font-semibold text-[#b45309]'
+                                  : 'text-[#52687c]'
+                            }`}
+                          >
+                            Stock: {p.stock}
+                            {p.stock === 0 ? ' (Out)' : p.stock <= 10 ? ' (Low)' : ''}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => openEditModal(p)}
+                        className="inline-flex h-10 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-[#d2dfec] bg-white px-3 text-xs font-semibold text-[#092035] hover:bg-[#edf3f9]"
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                        <span>Edit</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDeleteTarget(p)}
+                        className="inline-flex h-10 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-[#fee2e2] px-3 text-xs font-semibold text-[#991b1b] hover:bg-[#fecaca]"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        <span>Delete</span>
+                      </button>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+
+            <div className="hidden overflow-x-auto md:block">
+              <table className="w-full min-w-[720px] border-collapse text-left text-sm">
                 <thead>
                   <tr className="border-b border-[#e4ecf4] bg-[#f8fbff] text-xs font-semibold text-[#52687c]">
                     <th className="px-5 py-3">Shake</th>
@@ -886,7 +972,7 @@ export function AdminDashboard({
         ) : activeTab === 'orders' ? (
           /* ORDERS TAB */
           <section className="overflow-hidden rounded-xl border border-[#dce6f0] bg-white">
-            <div className="flex flex-wrap items-center gap-1.5 border-b border-[#e4ecf4] p-4">
+            <div className="no-scrollbar flex flex-nowrap items-center gap-1.5 overflow-x-auto border-b border-[#e4ecf4] p-3.5 sm:flex-wrap sm:p-4">
               {STATUS_FILTERS.map((st) => {
                 const active = orderFilter === st;
                 return (
@@ -894,7 +980,7 @@ export function AdminDashboard({
                     key={st}
                     type="button"
                     onClick={() => setOrderFilter(st)}
-                    className={`cursor-pointer rounded-md px-3 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors ${
+                    className={`shrink-0 cursor-pointer rounded-md px-3 py-2 text-xs font-semibold whitespace-nowrap transition-colors sm:py-1.5 ${
                       active
                         ? 'bg-[#092035] text-white'
                         : 'bg-[#f4f7fb] text-[#496075] hover:text-[#092035]'
@@ -906,8 +992,66 @@ export function AdminDashboard({
               })}
             </div>
 
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[780px] border-collapse text-left text-sm">
+            {/* Mobile card list */}
+            <div className="divide-y divide-[#edf2f7] md:hidden">
+              {filteredOrders.length === 0 ? (
+                <p className="px-4 py-10 text-center text-sm text-[#52687c]">
+                  {orderFilter === 'All'
+                    ? 'No customer orders have been placed yet.'
+                    : `No ${orderFilter.toLowerCase()} orders found.`}
+                </p>
+              ) : (
+                filteredOrders.map((order) => (
+                  <div key={order.id} className="space-y-2.5 p-4">
+                    <div className="flex items-baseline justify-between gap-2">
+                      <span className="font-mono text-sm font-bold text-[#092035] tabular-nums">
+                        Order #{order.id}
+                      </span>
+                      <span className="font-mono text-xs text-[#52687c] tabular-nums">
+                        {new Date(order.created_at).toLocaleDateString()}
+                      </span>
+                    </div>
+                    <div>
+                      <p className="text-sm font-semibold text-[#092035]">{order.customer_name}</p>
+                      <p className="text-xs break-all text-[#52687c]">
+                        {order.customer_email} · {order.customer_phone}
+                      </p>
+                      <p className="text-xs text-[#647b91]">{order.shipping_address}</p>
+                    </div>
+                    <div className="rounded-lg bg-[#f8fbff] px-3 py-2 text-xs leading-relaxed text-[#0c2338]">
+                      {order.items.map((item) => (
+                        <div key={item.id}>
+                          <span className="font-mono tabular-nums">{item.quantity}×</span>{' '}
+                          {item.product_name}
+                        </div>
+                      ))}
+                    </div>
+                    <div className="flex items-center justify-between gap-3 pt-1">
+                      <span className="font-mono text-sm font-bold text-[#092035] tabular-nums">
+                        ${Number(order.total_amount).toFixed(2)}
+                      </span>
+                      <select
+                        aria-label={`Update status for order ${order.id}`}
+                        value={order.status}
+                        onChange={(e) =>
+                          handleOrderStatus(order.id, e.target.value as OrderStatus)
+                        }
+                        className="h-10 cursor-pointer rounded-lg border border-[#cbd9e8] bg-white px-3 text-xs font-semibold text-[#092035] focus:border-[#143656] focus:outline-none"
+                      >
+                        {ORDER_STATUSES.map((st) => (
+                          <option key={st} value={st}>
+                            {st}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+
+            <div className="hidden overflow-x-auto md:block">
+              <table className="w-full min-w-[740px] border-collapse text-left text-sm">
                 <thead>
                   <tr className="border-b border-[#e4ecf4] bg-[#f8fbff] text-xs font-semibold text-[#52687c]">
                     <th className="px-5 py-3">Order</th>
@@ -980,8 +1124,8 @@ export function AdminDashboard({
         ) : activeTab === 'images' ? (
           /* STOREFRONT IMAGES TAB */
           <section className="space-y-6">
-            <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-              <div className="rounded-xl border border-[#dce6f0] bg-white p-6">
+            <div className="grid grid-cols-1 gap-4 sm:gap-6 lg:grid-cols-2">
+              <div className="rounded-xl border border-[#dce6f0] bg-white p-4 sm:p-6">
                 <h2 className="mb-1 text-base font-bold text-[#092035]">Hero Showcase Image</h2>
                 <p className="mb-4 text-xs text-[#52687c]">
                   Displayed on the right side of the homepage hero section.
@@ -1008,7 +1152,7 @@ export function AdminDashboard({
                 />
               </div>
 
-              <div className="rounded-xl border border-[#dce6f0] bg-white p-6">
+              <div className="rounded-xl border border-[#dce6f0] bg-white p-4 sm:p-6">
                 <h2 className="mb-1 text-base font-bold text-[#092035]">
                   Lab Quality Banner Image
                 </h2>
@@ -1043,7 +1187,7 @@ export function AdminDashboard({
                 type="button"
                 disabled={savingSettings}
                 onClick={handleSaveStorefrontImages}
-                className="h-10 cursor-pointer rounded-lg bg-[#092035] px-6 text-sm font-semibold text-white hover:bg-[#143656] disabled:opacity-65"
+                className="h-11 w-full cursor-pointer rounded-lg bg-[#092035] px-6 text-sm font-semibold text-white hover:bg-[#143656] disabled:opacity-65 sm:h-10 sm:w-auto"
               >
                 {savingSettings ? 'Saving…' : 'Save Storefront Images'}
               </button>
@@ -1070,7 +1214,7 @@ export function AdminDashboard({
           <form
             onSubmit={handleSaveProduct}
             onClick={(e) => e.stopPropagation()}
-            className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-[#dce6f0] bg-white p-6 shadow-[0_24px_48px_rgba(9,32,53,0.22)]"
+            className="max-h-[92dvh] w-full max-w-lg overflow-y-auto rounded-2xl border border-[#dce6f0] bg-white p-4 shadow-[0_24px_48px_rgba(9,32,53,0.22)] sm:p-6"
           >
             <div className="mb-4 flex items-center justify-between">
               <h2 className="text-lg font-bold text-[#092035]">
@@ -1123,7 +1267,7 @@ export function AdminDashboard({
                   value={productForm.name}
                   onChange={(e) => setProductForm({ ...productForm, name: e.target.value })}
                   placeholder="e.g. Strawberry Cream"
-                  className="h-10 w-full rounded-lg border border-[#cbd9e8] px-3 text-sm focus:border-[#143656] focus:outline-none"
+                  className="h-10 w-full rounded-lg border border-[#cbd9e8] px-3 text-base focus:border-[#143656] focus:outline-none sm:text-sm"
                 />
               </div>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -1137,7 +1281,7 @@ export function AdminDashboard({
                     value={productForm.badge}
                     onChange={(e) => setProductForm({ ...productForm, badge: e.target.value })}
                     placeholder="e.g. 30g Protein"
-                    className="h-10 w-full rounded-lg border border-[#cbd9e8] px-3 text-sm focus:border-[#143656] focus:outline-none"
+                    className="h-10 w-full rounded-lg border border-[#cbd9e8] px-3 text-base focus:border-[#143656] focus:outline-none sm:text-sm"
                   />
                 </div>
                 <div>
@@ -1153,7 +1297,7 @@ export function AdminDashboard({
                       setProductForm({ ...productForm, label: e.target.value.toUpperCase() })
                     }
                     placeholder="e.g. BERRY"
-                    className="h-10 w-full rounded-lg border border-[#cbd9e8] px-3 font-mono text-sm focus:border-[#143656] focus:outline-none"
+                    className="h-10 w-full rounded-lg border border-[#cbd9e8] px-3 font-mono text-base focus:border-[#143656] focus:outline-none sm:text-sm"
                   />
                 </div>
               </div>
@@ -1167,7 +1311,7 @@ export function AdminDashboard({
                   value={productForm.sub}
                   onChange={(e) => setProductForm({ ...productForm, sub: e.target.value })}
                   placeholder="e.g. Whey Isolate Recovery"
-                  className="h-10 w-full rounded-lg border border-[#cbd9e8] px-3 text-sm focus:border-[#143656] focus:outline-none"
+                  className="h-10 w-full rounded-lg border border-[#cbd9e8] px-3 text-base focus:border-[#143656] focus:outline-none sm:text-sm"
                 />
               </div>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -1182,7 +1326,7 @@ export function AdminDashboard({
                     min="0.01"
                     value={productForm.price}
                     onChange={(e) => setProductForm({ ...productForm, price: e.target.value })}
-                    className="h-10 w-full rounded-lg border border-[#cbd9e8] px-3 font-mono text-sm tabular-nums focus:border-[#143656] focus:outline-none"
+                    className="h-10 w-full rounded-lg border border-[#cbd9e8] px-3 font-mono text-base tabular-nums focus:border-[#143656] focus:outline-none sm:text-sm"
                   />
                 </div>
                 <div>
@@ -1196,7 +1340,7 @@ export function AdminDashboard({
                     step="1"
                     value={productForm.stock}
                     onChange={(e) => setProductForm({ ...productForm, stock: e.target.value })}
-                    className="h-10 w-full rounded-lg border border-[#cbd9e8] px-3 font-mono text-sm tabular-nums focus:border-[#143656] focus:outline-none"
+                    className="h-10 w-full rounded-lg border border-[#cbd9e8] px-3 font-mono text-base tabular-nums focus:border-[#143656] focus:outline-none sm:text-sm"
                   />
                 </div>
                 <div>
@@ -1239,18 +1383,18 @@ export function AdminDashboard({
               </p>
             )}
 
-            <div className="mt-5 flex justify-end gap-2.5">
+            <div className="mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end sm:gap-2.5">
               <button
                 type="button"
                 onClick={() => setModalOpen(false)}
-                className="h-10 cursor-pointer rounded-lg border border-[#d2dfec] bg-white px-4 text-sm font-semibold text-[#092035] hover:bg-[#edf3f9]"
+                className="h-11 w-full cursor-pointer rounded-lg border border-[#d2dfec] bg-white px-4 text-sm font-semibold text-[#092035] hover:bg-[#edf3f9] sm:h-10 sm:w-auto"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={savingProduct}
-                className="h-10 cursor-pointer rounded-lg bg-[#092035] px-5 text-sm font-semibold text-white hover:bg-[#143656] disabled:opacity-65"
+                className="h-11 w-full cursor-pointer rounded-lg bg-[#092035] px-5 text-sm font-semibold text-white hover:bg-[#143656] disabled:opacity-65 sm:h-10 sm:w-auto"
               >
                 {savingProduct ? 'Saving…' : 'Save Product'}
               </button>
@@ -1267,18 +1411,18 @@ export function AdminDashboard({
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-sm rounded-2xl border border-[#dce6f0] bg-white p-6 shadow-xl"
+            className="w-full max-w-sm rounded-2xl border border-[#dce6f0] bg-white p-5 shadow-xl sm:p-6"
           >
             <h2 className="mb-2 text-lg font-bold text-[#092035]">Delete Shake?</h2>
             <p className="mb-5 text-sm leading-relaxed text-[#52687c]">
               Remove <strong className="text-[#092035]">{deleteTarget.name}</strong> from the
               live storefront? Past orders referencing this shake will remain intact.
             </p>
-            <div className="flex justify-end gap-2.5">
+            <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end sm:gap-2.5">
               <button
                 type="button"
                 onClick={() => setDeleteTarget(null)}
-                className="h-9 cursor-pointer rounded-lg border border-[#d2dfec] bg-white px-4 text-sm font-semibold text-[#092035] hover:bg-[#edf3f9]"
+                className="h-10 w-full cursor-pointer rounded-lg border border-[#d2dfec] bg-white px-4 text-sm font-semibold text-[#092035] hover:bg-[#edf3f9] sm:h-9 sm:w-auto"
               >
                 Cancel
               </button>
@@ -1286,7 +1430,7 @@ export function AdminDashboard({
                 type="button"
                 disabled={deleting}
                 onClick={confirmDeleteProduct}
-                className="h-9 cursor-pointer rounded-lg bg-[#991b1b] px-4 text-sm font-semibold text-white hover:bg-[#7f1d1d] disabled:opacity-60"
+                className="h-10 w-full cursor-pointer rounded-lg bg-[#991b1b] px-4 text-sm font-semibold text-white hover:bg-[#7f1d1d] disabled:opacity-60 sm:h-9 sm:w-auto"
               >
                 {deleting ? 'Deleting…' : 'Delete'}
               </button>

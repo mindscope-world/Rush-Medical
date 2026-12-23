@@ -73,3 +73,15 @@ export interface OrderReceipt {
     unitPrice: number;
   }>;
 }
+
+export interface StoreSettings {
+  hero_image_url: string;
+  lab_banner_image_url: string;
+}
+
+export interface MediaAsset {
+  url: string;
+  label: string;
+  source: 'studio' | 'upload';
+  filename?: string;
+}

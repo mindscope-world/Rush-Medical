@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
   ArrowLeft,
+  Camera,
   LogOut,
   Pencil,
   Plus,
@@ -12,11 +13,17 @@ import {
 import type {
   AdminStats,
   AuthStatus,
+  MediaAsset,
   Order,
   OrderStatus,
   Product,
+  StoreSettings,
 } from '../types.ts';
 import { BottleVisual } from './BottleVisual.tsx';
+import { ImagePicker } from './ImagePicker.tsx';
+
+const DEFAULT_HERO_IMAGE = '/src/assets/images/hero_shake_trio_1798022971568.jpg';
+const DEFAULT_LAB_BANNER_IMAGE = '/src/assets/images/banner_lab_quality_1798022973462.jpg';
 
 const ORDER_STATUSES: OrderStatus[] = [
   'Pending',
@@ -85,10 +92,14 @@ export function AdminDashboard({
   const [authSubmitting, setAuthSubmitting] = useState(false);
 
   // Dashboard state
-  const [activeTab, setActiveTab] = useState<'products' | 'orders'>('products');
+  const [activeTab, setActiveTab] = useState<'products' | 'orders' | 'images'>('products');
   const [stats, setStats] = useState<AdminStats | null>(null);
   const [products, setProducts] = useState<Product[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
+  const [assets, setAssets] = useState<MediaAsset[]>([]);
+  const [heroImageDraft, setHeroImageDraft] = useState(DEFAULT_HERO_IMAGE);
+  const [bannerImageDraft, setBannerImageDraft] = useState(DEFAULT_LAB_BANNER_IMAGE);
+  const [savingSettings, setSavingSettings] = useState(false);
   const [dataLoading, setDataLoading] = useState(false);
   const [dataError, setDataError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -158,14 +169,20 @@ export function AdminDashboard({
     setDataLoading(true);
     setDataError(null);
     try {
-      const [statsRes, prodsRes, ordersRes] = await Promise.all([
+      const [statsRes, prodsRes, ordersRes, assetsRes, settingsRes] = await Promise.all([
         authFetch('/api/admin/stats'),
         authFetch('/api/products'),
         authFetch('/api/admin/orders'),
+        authFetch('/api/admin/assets'),
+        authFetch('/api/settings'),
       ]);
       setStats(statsRes as AdminStats);
       setProducts(prodsRes as Product[]);
       setOrders(ordersRes as Order[]);
+      setAssets(assetsRes as MediaAsset[]);
+      const settings = settingsRes as StoreSettings;
+      if (settings.hero_image_url) setHeroImageDraft(settings.hero_image_url);
+      if (settings.lab_banner_image_url) setBannerImageDraft(settings.lab_banner_image_url);
     } catch (err) {
       setDataError(err instanceof Error ? err.message : 'Unable to load dashboard data.');
     } finally {
@@ -321,6 +338,46 @@ export function AdminDashboard({
       await loadDashboard();
     } catch (err) {
       setDataError(err instanceof Error ? err.message : 'Unable to update order.');
+    }
+  }
+
+  async function handleUploadImage(dataUrl: string): Promise<string> {
+    const res = (await authFetch('/api/admin/uploads', {
+      method: 'POST',
+      body: JSON.stringify({ dataUrl }),
+    })) as { url: string };
+    const nextAssets = (await authFetch('/api/admin/assets')) as MediaAsset[];
+    setAssets(nextAssets);
+    return res.url;
+  }
+
+  async function handleDeleteAsset(filename: string): Promise<void> {
+    await authFetch(`/api/admin/uploads/${encodeURIComponent(filename)}`, {
+      method: 'DELETE',
+    });
+    const nextAssets = (await authFetch('/api/admin/assets')) as MediaAsset[];
+    setAssets(nextAssets);
+    setNotice('Deleted uploaded image.');
+  }
+
+  async function handleSaveStorefrontImages() {
+    setSavingSettings(true);
+    setDataError(null);
+    try {
+      const updated = (await authFetch('/api/admin/settings', {
+        method: 'PUT',
+        body: JSON.stringify({
+          hero_image_url: heroImageDraft.trim() || DEFAULT_HERO_IMAGE,
+          lab_banner_image_url: bannerImageDraft.trim() || DEFAULT_LAB_BANNER_IMAGE,
+        }),
+      })) as StoreSettings;
+      setHeroImageDraft(updated.hero_image_url);
+      setBannerImageDraft(updated.lab_banner_image_url);
+      setNotice('Storefront images saved.');
+    } catch (err) {
+      setDataError(err instanceof Error ? err.message : 'Unable to save storefront images.');
+    } finally {
+      setSavingSettings(false);
     }
   }
 
@@ -612,6 +669,17 @@ export function AdminDashboard({
             >
               Customer Orders
             </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('images')}
+              className={`cursor-pointer rounded-md px-4 py-2 text-sm font-semibold whitespace-nowrap transition-colors ${
+                activeTab === 'images'
+                  ? 'bg-white text-[#092035] shadow-sm'
+                  : 'text-[#496075] hover:text-[#092035]'
+              }`}
+            >
+              Storefront Images
+            </button>
           </div>
 
           <button
@@ -681,7 +749,13 @@ export function AdminDashboard({
                       <tr key={p.id} className="hover:bg-[#f8fbff]">
                         <td className="px-5 py-3">
                           <div className="flex items-center gap-3">
-                            <div className="h-11 w-11 shrink-0 overflow-hidden rounded-lg border border-[#e4ecf4] bg-[#f4f7fb]">
+                            <button
+                              type="button"
+                              onClick={() => openEditModal(p)}
+                              title="Change product image"
+                              aria-label={`Change image for ${p.name}`}
+                              className="group relative h-11 w-11 shrink-0 cursor-pointer overflow-hidden rounded-lg border border-[#e4ecf4] bg-[#f4f7fb]"
+                            >
                               <BottleVisual
                                 name={p.name}
                                 label={p.label}
@@ -690,7 +764,10 @@ export function AdminDashboard({
                                 imageUrl={p.image_url}
                                 compact
                               />
-                            </div>
+                              <span className="absolute inset-0 flex items-center justify-center bg-[#092035]/55 text-white opacity-0 transition-opacity group-hover:opacity-100">
+                                <Camera className="h-3.5 w-3.5" />
+                              </span>
+                            </button>
                             <span className="font-semibold text-[#092035]">{p.name}</span>
                           </div>
                         </td>
@@ -757,7 +834,7 @@ export function AdminDashboard({
               </table>
             </div>
           </section>
-        ) : (
+        ) : activeTab === 'orders' ? (
           /* ORDERS TAB */
           <section className="overflow-hidden rounded-xl border border-[#dce6f0] bg-white">
             <div className="flex flex-wrap items-center gap-1.5 border-b border-[#e4ecf4] p-4">
@@ -851,6 +928,78 @@ export function AdminDashboard({
               </table>
             </div>
           </section>
+        ) : (
+          /* STOREFRONT IMAGES TAB */
+          <section className="space-y-6">
+            <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+              <div className="rounded-xl border border-[#dce6f0] bg-white p-6">
+                <h2 className="mb-1 text-base font-bold text-[#092035]">Hero Showcase Image</h2>
+                <p className="mb-4 text-xs text-[#52687c]">
+                  Displayed on the right side of the homepage hero section.
+                </p>
+                <div className="mb-4 aspect-[4/3] w-full overflow-hidden rounded-lg border border-[#e4ecf4] bg-[#edf3f9]">
+                  <img
+                    src={heroImageDraft || DEFAULT_HERO_IMAGE}
+                    alt="Hero showcase preview"
+                    referrerPolicy="no-referrer"
+                    onError={(e) => {
+                      e.currentTarget.src = DEFAULT_HERO_IMAGE;
+                    }}
+                    className="h-full w-full object-cover object-center"
+                  />
+                </div>
+                <ImagePicker
+                  value={heroImageDraft}
+                  onChange={setHeroImageDraft}
+                  assets={assets}
+                  onUploadFile={handleUploadImage}
+                  onDeleteAsset={handleDeleteAsset}
+                  resetLabel="Reset default"
+                  resetValue={DEFAULT_HERO_IMAGE}
+                />
+              </div>
+
+              <div className="rounded-xl border border-[#dce6f0] bg-white p-6">
+                <h2 className="mb-1 text-base font-bold text-[#092035]">
+                  Lab Quality Banner Image
+                </h2>
+                <p className="mb-4 text-xs text-[#52687c]">
+                  Displayed inside the dark navy quality testing banner on the homepage.
+                </p>
+                <div className="mb-4 aspect-[4/3] w-full overflow-hidden rounded-lg border border-[#e4ecf4] bg-[#092035]">
+                  <img
+                    src={bannerImageDraft || DEFAULT_LAB_BANNER_IMAGE}
+                    alt="Lab quality banner preview"
+                    referrerPolicy="no-referrer"
+                    onError={(e) => {
+                      e.currentTarget.src = DEFAULT_LAB_BANNER_IMAGE;
+                    }}
+                    className="h-full w-full object-cover object-center"
+                  />
+                </div>
+                <ImagePicker
+                  value={bannerImageDraft}
+                  onChange={setBannerImageDraft}
+                  assets={assets}
+                  onUploadFile={handleUploadImage}
+                  onDeleteAsset={handleDeleteAsset}
+                  resetLabel="Reset default"
+                  resetValue={DEFAULT_LAB_BANNER_IMAGE}
+                />
+              </div>
+            </div>
+
+            <div className="flex justify-end">
+              <button
+                type="button"
+                disabled={savingSettings}
+                onClick={handleSaveStorefrontImages}
+                className="h-10 cursor-pointer rounded-lg bg-[#092035] px-6 text-sm font-semibold text-white hover:bg-[#143656] disabled:opacity-65"
+              >
+                {savingSettings ? 'Saving…' : 'Save Storefront Images'}
+              </button>
+            </div>
+          </section>
         )}
       </main>
 
@@ -863,7 +1012,7 @@ export function AdminDashboard({
           <form
             onSubmit={handleSaveProduct}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-lg rounded-2xl border border-[#dce6f0] bg-white p-6 shadow-[0_24px_48px_rgba(9,32,53,0.22)]"
+            className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-[#dce6f0] bg-white p-6 shadow-[0_24px_48px_rgba(9,32,53,0.22)]"
           >
             <div className="mb-4 flex items-center justify-between">
               <h2 className="text-lg font-bold text-[#092035]">
@@ -1007,17 +1156,21 @@ export function AdminDashboard({
                 </div>
               </div>
               <div>
-                <label className="mb-1 block text-xs font-semibold text-[#092035]">
-                  Image URL <span className="font-normal text-[#647b91]">(optional)</span>
+                <label className="mb-1.5 block text-xs font-semibold text-[#092035]">
+                  Product Image{' '}
+                  <span className="font-normal text-[#647b91]">
+                    (upload, choose from gallery, or paste URL)
+                  </span>
                 </label>
-                <input
-                  type="text"
+                <ImagePicker
                   value={productForm.image_url}
-                  onChange={(e) =>
-                    setProductForm({ ...productForm, image_url: e.target.value })
-                  }
-                  placeholder="Leave blank to use the custom bottle illustration"
-                  className="h-10 w-full rounded-lg border border-[#cbd9e8] px-3 text-sm focus:border-[#143656] focus:outline-none"
+                  onChange={(url) => setProductForm({ ...productForm, image_url: url })}
+                  assets={assets}
+                  onUploadFile={handleUploadImage}
+                  onDeleteAsset={handleDeleteAsset}
+                  resetLabel="Use bottle illustration"
+                  resetValue=""
+                  urlPlaceholder="Leave blank to use the custom bottle illustration"
                 />
               </div>
             </div>

@@ -71,7 +71,72 @@ interface DbOrder {
   created_at: string;
 }
 
-app.use(express.json({ limit: '1mb' }));
+const uploadsDir = path.resolve(__dirname, 'uploads');
+fs.mkdirSync(uploadsDir, { recursive: true });
+
+const DEFAULT_HERO_IMAGE = '/src/assets/images/hero_shake_trio_1798022971568.jpg';
+const DEFAULT_LAB_BANNER_IMAGE = '/src/assets/images/banner_lab_quality_1798022973462.jpg';
+
+const UPLOAD_MIME_EXT: Record<string, string> = {
+  'image/png': 'png',
+  'image/jpeg': 'jpg',
+  'image/webp': 'webp',
+  'image/gif': 'gif',
+};
+
+const EXT_TO_MIME: Record<string, string> = {
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  webp: 'image/webp',
+  gif: 'image/gif',
+};
+
+const SAFE_UPLOAD_NAME_RE = /^[a-f0-9-]+\.(png|jpg|webp|gif)$/i;
+const MAX_UPLOAD_BYTES = 4 * 1024 * 1024;
+
+function verifyImageMagicBytes(buffer: Buffer, mime: string): boolean {
+  if (buffer.length < 12) return false;
+  if (mime === 'image/png') {
+    return (
+      buffer[0] === 0x89 &&
+      buffer[1] === 0x50 &&
+      buffer[2] === 0x4e &&
+      buffer[3] === 0x47 &&
+      buffer[4] === 0x0d &&
+      buffer[5] === 0x0a &&
+      buffer[6] === 0x1a &&
+      buffer[7] === 0x0a
+    );
+  }
+  if (mime === 'image/jpeg') {
+    return buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff;
+  }
+  if (mime === 'image/gif') {
+    const header = buffer.subarray(0, 6).toString('ascii');
+    return header === 'GIF87a' || header === 'GIF89a';
+  }
+  if (mime === 'image/webp') {
+    return (
+      buffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
+      buffer.subarray(8, 12).toString('ascii') === 'WEBP'
+    );
+  }
+  return false;
+}
+
+function getStoreSettings(): { hero_image_url: string; lab_banner_image_url: string } {
+  const rows = db.prepare('SELECT key, value FROM settings').all() as Array<{
+    key: string;
+    value: string;
+  }>;
+  const map = new Map(rows.map((r) => [r.key, r.value]));
+  return {
+    hero_image_url: map.get('hero_image_url') || DEFAULT_HERO_IMAGE,
+    lab_banner_image_url: map.get('lab_banner_image_url') || DEFAULT_LAB_BANNER_IMAGE,
+  };
+}
+
+app.use(express.json({ limit: '8mb' }));
 
 // Security headers suitable for preview iframe embedding
 app.use((_req, res, next) => {
@@ -599,6 +664,208 @@ app.patch('/api/admin/orders/:id', requireAdmin, (req, res) => {
     res.json({ updated: true, status });
   } catch {
     res.status(500).json({ error: 'Unable to update order status.' });
+  }
+});
+
+// ==================== IMAGES & STOREFRONT SETTINGS ====================
+
+app.get('/api/settings', (_req, res) => {
+  try {
+    res.json(getStoreSettings());
+  } catch {
+    res.status(500).json({ error: 'Unable to load storefront settings.' });
+  }
+});
+
+app.put('/api/admin/settings', requireAdmin, (req, res) => {
+  const rawHero = req.body?.hero_image_url;
+  const rawBanner = req.body?.lab_banner_image_url;
+
+  const updates: Array<[string, string]> = [];
+  if (rawHero !== undefined) {
+    const clean =
+      rawHero === '' || rawHero === null ? DEFAULT_HERO_IMAGE : sanitizeImageUrl(rawHero);
+    if (!clean) {
+      res.status(400).json({ error: 'Hero image URL must be a valid local path or http(s) URL.' });
+      return;
+    }
+    updates.push(['hero_image_url', clean]);
+  }
+  if (rawBanner !== undefined) {
+    const clean =
+      rawBanner === '' || rawBanner === null
+        ? DEFAULT_LAB_BANNER_IMAGE
+        : sanitizeImageUrl(rawBanner);
+    if (!clean) {
+      res.status(400).json({ error: 'Banner image URL must be a valid local path or http(s) URL.' });
+      return;
+    }
+    updates.push(['lab_banner_image_url', clean]);
+  }
+
+  if (updates.length === 0) {
+    res.status(400).json({ error: 'No settings provided to update.' });
+    return;
+  }
+
+  try {
+    const upsert = db.prepare(`
+      INSERT INTO settings (key, value, updated_at)
+      VALUES (?, ?, CURRENT_TIMESTAMP)
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP
+    `);
+    const saveTx = db.transaction((pairs: Array<[string, string]>) => {
+      for (const [k, v] of pairs) {
+        upsert.run(k, v);
+      }
+    });
+    saveTx(updates);
+    res.json(getStoreSettings());
+  } catch {
+    res.status(500).json({ error: 'Unable to save storefront settings.' });
+  }
+});
+
+app.get('/api/uploads/:filename', (req, res) => {
+  const filename = req.params.filename || '';
+  if (!SAFE_UPLOAD_NAME_RE.test(filename)) {
+    res.status(400).json({ error: 'Invalid filename.' });
+    return;
+  }
+
+  const resolved = path.resolve(uploadsDir, filename);
+  if (!resolved.startsWith(uploadsDir + path.sep) || !fs.existsSync(resolved)) {
+    res.status(404).json({ error: 'Image not found.' });
+    return;
+  }
+
+  const ext = path.extname(filename).slice(1).toLowerCase();
+  const contentType = EXT_TO_MIME[ext] || 'application/octet-stream';
+  res.setHeader('Content-Type', contentType);
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Cache-Control', 'public, max-age=86400');
+  res.sendFile(resolved);
+});
+
+app.post('/api/admin/uploads', requireAdmin, (req, res) => {
+  const dataUrl = typeof req.body?.dataUrl === 'string' ? req.body.dataUrl.trim() : '';
+  const match = /^data:(image\/(?:png|jpeg|webp|gif));base64,([A-Za-z0-9+/=]+)$/.exec(dataUrl);
+  if (!match) {
+    res.status(400).json({
+      error: 'Upload a valid PNG, JPEG, WebP, or GIF image file.',
+    });
+    return;
+  }
+
+  const mime = match[1];
+  const base64Body = match[2];
+  const buffer = Buffer.from(base64Body, 'base64');
+
+  if (buffer.length === 0 || buffer.length > MAX_UPLOAD_BYTES) {
+    res.status(400).json({ error: 'Image file must be 4 MB or smaller.' });
+    return;
+  }
+
+  if (!verifyImageMagicBytes(buffer, mime)) {
+    res.status(400).json({ error: 'Image content does not match the selected file type.' });
+    return;
+  }
+
+  const ext = UPLOAD_MIME_EXT[mime];
+  const filename = `${crypto.randomUUID()}.${ext}`;
+  const resolved = path.resolve(uploadsDir, filename);
+
+  if (!resolved.startsWith(uploadsDir + path.sep)) {
+    res.status(400).json({ error: 'Invalid upload destination.' });
+    return;
+  }
+
+  try {
+    fs.writeFileSync(resolved, buffer);
+    res.status(201).json({
+      url: `/api/uploads/${filename}`,
+      filename,
+    });
+  } catch {
+    res.status(500).json({ error: 'Unable to save uploaded image.' });
+  }
+});
+
+app.delete('/api/admin/uploads/:filename', requireAdmin, (req, res) => {
+  const filename = req.params.filename || '';
+  if (!SAFE_UPLOAD_NAME_RE.test(filename)) {
+    res.status(400).json({ error: 'Invalid filename.' });
+    return;
+  }
+
+  const resolved = path.resolve(uploadsDir, filename);
+  if (!resolved.startsWith(uploadsDir + path.sep) || !fs.existsSync(resolved)) {
+    res.status(404).json({ error: 'Image not found.' });
+    return;
+  }
+
+  try {
+    fs.unlinkSync(resolved);
+    res.json({ deleted: true });
+  } catch {
+    res.status(500).json({ error: 'Unable to delete image.' });
+  }
+});
+
+app.get('/api/admin/assets', requireAdmin, (_req, res) => {
+  try {
+    const assets: Array<{
+      url: string;
+      label: string;
+      source: 'studio' | 'upload';
+      filename?: string;
+    }> = [];
+
+    const studioDir = path.resolve(__dirname, 'src', 'assets', 'images');
+    const studioLabels: Record<string, string> = {
+      hero_shake_trio: 'Hero Trio',
+      banner_lab_quality: 'Lab Banner',
+      shake_double_chocolate: 'Double Chocolate',
+      shake_vanilla_bean: 'Vanilla Bean',
+      shake_salted_caramel: 'Salted Caramel',
+      shake_iced_mocha: 'Iced Mocha',
+    };
+
+    if (fs.existsSync(studioDir)) {
+      const files = fs.readdirSync(studioDir).filter((f) => /\.(jpg|jpeg|png|webp)$/i.test(f));
+      for (const file of files.sort()) {
+        const key = Object.keys(studioLabels).find((prefix) => file.startsWith(prefix));
+        assets.push({
+          url: `/src/assets/images/${file}`,
+          label: key ? studioLabels[key] : file.replace(/\.[^.]+$/, ''),
+          source: 'studio',
+        });
+      }
+    }
+
+    if (fs.existsSync(uploadsDir)) {
+      const uploads = fs
+        .readdirSync(uploadsDir)
+        .filter((f) => SAFE_UPLOAD_NAME_RE.test(f))
+        .map((filename) => {
+          const stat = fs.statSync(path.join(uploadsDir, filename));
+          return { filename, mtimeMs: stat.mtimeMs };
+        })
+        .sort((a, b) => b.mtimeMs - a.mtimeMs);
+
+      for (let i = 0; i < uploads.length; i += 1) {
+        assets.push({
+          url: `/api/uploads/${uploads[i].filename}`,
+          label: `Upload ${i + 1}`,
+          source: 'upload',
+          filename: uploads[i].filename,
+        });
+      }
+    }
+
+    res.json(assets);
+  } catch {
+    res.status(500).json({ error: 'Unable to list media assets.' });
   }
 });
 

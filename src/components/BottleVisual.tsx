@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
 interface BottleVisualProps {
   name: string;
@@ -36,6 +36,10 @@ export function BottleVisual({
   const [imgFailed, setImgFailed] = useState(false);
   const safeSrc = isSafeImageSrc(imageUrl);
   const safeCap = /^#[0-9a-fA-F]{6}$/.test(capColor) ? capColor : '#143d66';
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [safeSrc]);
 
   if (safeSrc && !imgFailed) {
     return (

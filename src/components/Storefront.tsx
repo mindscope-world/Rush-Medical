@@ -9,11 +9,11 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import type { CartItem, OrderReceipt, Product } from '../types.ts';
+import type { CartItem, OrderReceipt, Product, StoreSettings } from '../types.ts';
 import { BottleVisual } from './BottleVisual.tsx';
 
-const HERO_IMAGE = '/src/assets/images/hero_shake_trio_1798022971568.jpg';
-const LAB_BANNER_IMAGE = '/src/assets/images/banner_lab_quality_1798022973462.jpg';
+const DEFAULT_HERO_IMAGE = '/src/assets/images/hero_shake_trio_1798022971568.jpg';
+const DEFAULT_LAB_BANNER_IMAGE = '/src/assets/images/banner_lab_quality_1798022973462.jpg';
 
 const CATEGORIES = ['All', 'Whey Isolate', 'Plant Based', 'Casein', 'Mass'] as const;
 type CategoryFilter = (typeof CATEGORIES)[number];
@@ -43,6 +43,8 @@ interface StorefrontProps {
 
 export function Storefront({ onNavigateAdmin }: StorefrontProps) {
   const [products, setProducts] = useState<Product[]>([]);
+  const [heroImage, setHeroImage] = useState(DEFAULT_HERO_IMAGE);
+  const [labBannerImage, setLabBannerImage] = useState(DEFAULT_LAB_BANNER_IMAGE);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [category, setCategory] = useState<CategoryFilter>('All');
@@ -84,6 +86,15 @@ export function Storefront({ onNavigateAdmin }: StorefrontProps) {
 
   useEffect(() => {
     fetchProducts();
+    fetch('/api/settings')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: StoreSettings | null) => {
+        if (data?.hero_image_url) setHeroImage(data.hero_image_url);
+        if (data?.lab_banner_image_url) setLabBannerImage(data.lab_banner_image_url);
+      })
+      .catch(() => {
+        // Keep default studio images if settings cannot be fetched
+      });
   }, []);
 
   useEffect(() => {
@@ -372,9 +383,12 @@ export function Storefront({ onNavigateAdmin }: StorefrontProps) {
           <div className="lg:col-span-7">
             <div className="relative h-full overflow-hidden rounded-2xl border border-white/80 bg-[#d8e5f2] shadow-[0_18px_40px_rgba(9,32,53,0.1)]">
               <img
-                src={HERO_IMAGE}
+                src={heroImage}
                 alt="Three RushModa frosted glass bottles arranged on cool stone pedestals"
                 referrerPolicy="no-referrer"
+                onError={() => {
+                  if (heroImage !== DEFAULT_HERO_IMAGE) setHeroImage(DEFAULT_HERO_IMAGE);
+                }}
                 className="aspect-[4/3] h-full w-full object-cover object-center"
               />
             </div>
@@ -622,9 +636,14 @@ export function Storefront({ onNavigateAdmin }: StorefrontProps) {
         <div className="grid grid-cols-1 items-stretch overflow-hidden rounded-2xl bg-[#092035] text-white lg:grid-cols-12">
           <div className="relative min-h-[240px] lg:col-span-6">
             <img
-              src={LAB_BANNER_IMAGE}
+              src={labBannerImage}
               alt="Stainless steel shaker bottle and glass beaker in a sports nutrition testing lab"
               referrerPolicy="no-referrer"
+              onError={() => {
+                if (labBannerImage !== DEFAULT_LAB_BANNER_IMAGE) {
+                  setLabBannerImage(DEFAULT_LAB_BANNER_IMAGE);
+                }
+              }}
               className="h-full w-full object-cover object-center"
             />
           </div>

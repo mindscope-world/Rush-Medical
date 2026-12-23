@@ -51,6 +51,12 @@ db.exec(`
     quantity INTEGER NOT NULL,
     FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE
   );
+
+  CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+  );
 `);
 
 // Safe migration if store.db existed before image_url was added
@@ -60,6 +66,19 @@ const productColumns = db
 if (!productColumns.some((col) => col.name === 'image_url')) {
   db.exec('ALTER TABLE products ADD COLUMN image_url TEXT');
 }
+
+// Seed default storefront image settings if missing
+const upsertDefaultSetting = db.prepare(
+  'INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)',
+);
+upsertDefaultSetting.run(
+  'hero_image_url',
+  '/src/assets/images/hero_shake_trio_1798022971568.jpg',
+);
+upsertDefaultSetting.run(
+  'lab_banner_image_url',
+  '/src/assets/images/banner_lab_quality_1798022973462.jpg',
+);
 
 // Seed initial protein shake catalog if empty
 const productCount = (

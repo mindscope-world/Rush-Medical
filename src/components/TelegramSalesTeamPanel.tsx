@@ -35,12 +35,22 @@ interface TelegramSalesTeamPanelProps {
   authFetch: (url: string, options?: RequestInit) => Promise<unknown>;
 }
 
+type WebhookStatus = 'active' | 'pending' | 'error';
+
 interface BotInfo {
   configured: boolean;
   botUsername?: string;
   botName?: string;
   webhookUrl?: string;
   webhookActive?: boolean;
+  webhookStatus?: WebhookStatus;
+  pendingUpdateCount?: number;
+  maxConnections?: number | null;
+  allowedUpdates?: string[];
+  hasCustomCertificate?: boolean;
+  lastErrorDate?: string | null;
+  lastErrorMessage?: string | null;
+  checkedAt?: string;
   error?: string;
 }
 
@@ -98,6 +108,7 @@ export function TelegramSalesTeamPanel({
   );
 
   const [botInfo, setBotInfo] = useState<BotInfo | null>(null);
+  const [checkingWebhook, setCheckingWebhook] = useState(false);
   const [webhookBusy, setWebhookBusy] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [panelError, setPanelError] = useState<string | null>(null);
@@ -126,18 +137,58 @@ export function TelegramSalesTeamPanel({
   valueRef.current = value;
   const syncingRef = useRef(false);
 
-  const loadBotInfo = useCallback(async () => {
-    try {
-      const info = (await authFetch('/api/admin/telegram/bot-info')) as BotInfo;
-      setBotInfo(info);
-    } catch {
-      setBotInfo({ configured: false });
-    }
-  }, [authFetch]);
+  const loadBotInfo = useCallback(
+    async (manual = false) => {
+      if (manual) {
+        setCheckingWebhook(true);
+        setPanelError(null);
+      }
+      try {
+        const info = (await authFetch('/api/admin/telegram/bot-info')) as BotInfo;
+        setBotInfo(info);
+      } catch (err) {
+        setBotInfo((prev) =>
+          prev?.configured
+            ? {
+                ...prev,
+                webhookStatus: 'error',
+                lastErrorMessage:
+                  err instanceof Error
+                    ? err.message
+                    : 'Unable to check Telegram webhook status.',
+                checkedAt: new Date().toISOString(),
+              }
+            : {
+                configured: true,
+                webhookStatus: 'error',
+                lastErrorMessage:
+                  err instanceof Error
+                    ? err.message
+                    : 'Unable to check Telegram webhook status.',
+                checkedAt: new Date().toISOString(),
+              },
+        );
+      } finally {
+        if (manual) setCheckingWebhook(false);
+      }
+    },
+    [authFetch],
+  );
 
   useEffect(() => {
-    void loadBotInfo();
+    void loadBotInfo(false);
   }, [loadBotInfo]);
+
+  // Periodically check Telegram getWebhookInfo every 30s while tab is visible
+  useEffect(() => {
+    if (!botInfo?.configured) return;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void loadBotInfo(false);
+      }
+    }, 30000);
+    return () => window.clearInterval(timer);
+  }, [botInfo?.configured, loadBotInfo]);
 
   const syncPendingConnections = useCallback(
     async (silent = false) => {
@@ -639,69 +690,165 @@ export function TelegramSalesTeamPanel({
       </div>
 
       {/* Bot & Webhook Connection Bar */}
-      <div className="flex flex-col gap-3 rounded-xl border border-[#e4ecf4] bg-[#f8fbff] p-3.5 sm:flex-row sm:items-center sm:justify-between">
-        <div className="text-xs leading-relaxed text-[#3b5268]">
-          {botInfo === null ? (
-            <span>Checking Telegram bot status…</span>
-          ) : !botInfo.configured ? (
-            <span>
-              Set <strong className="font-mono text-[#092035]">TELEGRAM_BOT_TOKEN</strong> in
-              your server environment variables (and redeploy on Render) to enable automatic
-              invite links, webhooks, and order alerts.
-            </span>
-          ) : (
-            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-              <span>
-                Bot:{' '}
-                <strong className="font-mono text-[#092035]">
-                  @{botInfo.botUsername}
-                </strong>
-              </span>
-              <span aria-hidden="true" className="text-[#cbd5e1]">
-                ·
-              </span>
-              <span
-                className={
-                  botInfo.webhookActive
-                    ? 'font-semibold text-[#166534]'
-                    : 'font-semibold text-[#0284c7]'
-                }
-              >
-                {botInfo.webhookActive ? 'Webhook Active' : 'Auto-Sync Active'}
-              </span>
-            </div>
-          )}
-        </div>
+      {(() => {
+        const effectiveWebhookStatus: WebhookStatus =
+          botInfo?.webhookStatus ||
+          (botInfo?.lastErrorMessage
+            ? 'error'
+            : botInfo?.webhookUrl && !botInfo.pendingUpdateCount
+              ? 'active'
+              : 'pending');
+        const pendingCount = Number(botInfo?.pendingUpdateCount || 0);
+        const statusDotClass =
+          effectiveWebhookStatus === 'active'
+            ? 'bg-[#16a34a]'
+            : effectiveWebhookStatus === 'error'
+              ? 'bg-[#dc2626]'
+              : 'bg-[#d97706]';
+        const statusTextClass =
+          effectiveWebhookStatus === 'active'
+            ? 'font-semibold text-[#166534]'
+            : effectiveWebhookStatus === 'error'
+              ? 'font-semibold text-[#991b1b]'
+              : 'font-semibold text-[#b45309]';
+        const statusLabel =
+          effectiveWebhookStatus === 'active'
+            ? 'Webhook Active'
+            : effectiveWebhookStatus === 'error'
+              ? 'Webhook Error'
+              : 'Webhook Pending';
 
-        {botInfo?.configured && (
-          <div className="flex flex-wrap items-center gap-2">
-            {pendingReps.length > 0 && (
-              <button
-                type="button"
-                disabled={syncing}
-                onClick={() => void syncPendingConnections(false)}
-                className="flex h-8.5 cursor-pointer items-center gap-1.5 rounded-lg border border-[#cbd9e8] bg-white px-3 text-xs font-semibold text-[#092035] hover:bg-[#edf3f9] disabled:opacity-60"
-              >
-                <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} />
-                <span>Check Status</span>
-              </button>
-            )}
-            <button
-              type="button"
-              disabled={webhookBusy}
-              onClick={() => void handleSetupWebhook()}
-              className="flex h-8.5 cursor-pointer items-center gap-1.5 rounded-lg border border-[#0284c7]/30 bg-white px-3 text-xs font-semibold text-[#0284c7] hover:bg-[#f0f9ff] disabled:opacity-60"
-            >
-              {webhookBusy ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <Webhook className="h-3.5 w-3.5" />
+        return (
+          <div className="space-y-2 rounded-xl border border-[#e4ecf4] bg-[#f8fbff] p-3.5">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="min-w-0 text-xs leading-relaxed text-[#3b5268]">
+                {botInfo === null ? (
+                  <span>Checking Telegram bot &amp; webhook status…</span>
+                ) : !botInfo.configured ? (
+                  <span>
+                    Set{' '}
+                    <strong className="font-mono text-[#092035]">
+                      TELEGRAM_BOT_TOKEN
+                    </strong>{' '}
+                    in your server environment variables (and redeploy on Render) to enable
+                    automatic invite links, webhooks, and order alerts.
+                  </span>
+                ) : (
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                      {botInfo.botUsername && (
+                        <>
+                          <span>
+                            Bot:{' '}
+                            <strong className="font-mono text-[#092035]">
+                              @{botInfo.botUsername}
+                            </strong>
+                          </span>
+                          <span aria-hidden="true" className="text-[#cbd5e1]">
+                            ·
+                          </span>
+                        </>
+                      )}
+                      <span className={`inline-flex items-center gap-1.5 ${statusTextClass}`}>
+                        <span
+                          aria-hidden="true"
+                          className={`inline-block h-2 w-2 rounded-full ${statusDotClass}`}
+                        />
+                        <span>{statusLabel}</span>
+                      </span>
+                      <span aria-hidden="true" className="text-[#cbd5e1]">
+                        ·
+                      </span>
+                      <span className="font-mono text-[11px] text-[#52687c] tabular-nums">
+                        {pendingCount} pending
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-[#647b91]">
+                      {botInfo.webhookUrl ? (
+                        <span className="truncate font-mono">{botInfo.webhookUrl}</span>
+                      ) : (
+                        <span>
+                          No webhook registered yet — Auto-Sync active for onboarding links.
+                        </span>
+                      )}
+                      {botInfo.allowedUpdates && botInfo.allowedUpdates.length > 0 && (
+                        <span>({botInfo.allowedUpdates.join(', ')})</span>
+                      )}
+                      {botInfo.checkedAt && (
+                        <span>
+                          · Checked{' '}
+                          {new Date(botInfo.checkedAt).toLocaleTimeString([], {
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {botInfo?.configured && (
+                <div className="flex shrink-0 flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={checkingWebhook}
+                    onClick={() => void loadBotInfo(true)}
+                    className="flex h-8.5 cursor-pointer items-center gap-1.5 rounded-lg border border-[#cbd9e8] bg-white px-3 text-xs font-semibold text-[#092035] hover:bg-[#edf3f9] disabled:opacity-60"
+                  >
+                    <RefreshCw
+                      className={`h-3.5 w-3.5 ${checkingWebhook ? 'animate-spin' : ''}`}
+                    />
+                    <span>Check Webhook</span>
+                  </button>
+                  {pendingReps.length > 0 && (
+                    <button
+                      type="button"
+                      disabled={syncing}
+                      onClick={() => void syncPendingConnections(false)}
+                      className="flex h-8.5 cursor-pointer items-center gap-1.5 rounded-lg border border-[#cbd9e8] bg-white px-3 text-xs font-semibold text-[#092035] hover:bg-[#edf3f9] disabled:opacity-60"
+                    >
+                      <RefreshCw
+                        className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`}
+                      />
+                      <span>Sync Reps</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={webhookBusy}
+                    onClick={() => void handleSetupWebhook()}
+                    className="flex h-8.5 cursor-pointer items-center gap-1.5 rounded-lg border border-[#0284c7]/30 bg-white px-3 text-xs font-semibold text-[#0284c7] hover:bg-[#f0f9ff] disabled:opacity-60"
+                  >
+                    {webhookBusy ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Webhook className="h-3.5 w-3.5" />
+                    )}
+                    <span>
+                      {botInfo.webhookUrl ? 'Refresh Webhook' : 'Enable Webhook'}
+                    </span>
+                  </button>
+                </div>
               )}
-              <span>{botInfo.webhookActive ? 'Refresh Webhook' : 'Enable Webhook'}</span>
-            </button>
+            </div>
+
+            {botInfo?.configured && botInfo.lastErrorMessage && (
+              <p className="rounded-lg border border-[#fecaca] bg-[#fef2f2] px-3 py-2 text-[11.5px] leading-snug text-[#991b1b]">
+                <strong className="font-semibold">Last Telegram error:</strong>{' '}
+                {botInfo.lastErrorMessage}
+                {botInfo.lastErrorDate
+                  ? ` (${new Date(botInfo.lastErrorDate).toLocaleString([], {
+                      dateStyle: 'medium',
+                      timeStyle: 'short',
+                    })})`
+                  : ''}
+              </p>
+            )}
           </div>
-        )}
-      </div>
+        );
+      })()}
 
       {/* Notices & Errors */}
       {panelError && (

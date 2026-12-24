@@ -882,9 +882,30 @@ async function fetchTelegramBotInfo(
   }
 }
 
-async function fetchTelegramWebhookInfo(
-  botToken: string,
-): Promise<{ url: string; pendingUpdateCount: number }> {
+type TelegramWebhookHealth = 'active' | 'pending' | 'error';
+
+interface TelegramWebhookInfo {
+  ok: boolean;
+  url: string;
+  hasCustomCertificate: boolean;
+  pendingUpdateCount: number;
+  maxConnections: number | null;
+  allowedUpdates: string[];
+  lastErrorDate: string | null;
+  lastErrorMessage: string | null;
+}
+
+function classifyTelegramWebhook(info: TelegramWebhookInfo): TelegramWebhookHealth {
+  if (!info.ok || Boolean(info.lastErrorMessage)) {
+    return 'error';
+  }
+  if (!info.url || info.pendingUpdateCount > 0) {
+    return 'pending';
+  }
+  return 'active';
+}
+
+async function fetchTelegramWebhookInfo(botToken: string): Promise<TelegramWebhookInfo> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 6000);
   try {
@@ -892,17 +913,71 @@ async function fetchTelegramWebhookInfo(
       `https://api.telegram.org/bot${encodeURIComponent(botToken)}/getWebhookInfo`,
       { signal: controller.signal },
     );
-    if (!res.ok) return { url: '', pendingUpdateCount: 0 };
+    if (!res.ok) {
+      return {
+        ok: false,
+        url: '',
+        hasCustomCertificate: false,
+        pendingUpdateCount: 0,
+        maxConnections: null,
+        allowedUpdates: [],
+        lastErrorDate: null,
+        lastErrorMessage: `Telegram returned HTTP ${res.status} while checking webhook status.`,
+      };
+    }
     const data = (await res.json()) as {
       ok?: boolean;
-      result?: { url?: string; pending_update_count?: number };
+      description?: string;
+      result?: {
+        url?: string;
+        has_custom_certificate?: boolean;
+        pending_update_count?: number;
+        max_connections?: number;
+        allowed_updates?: string[];
+        last_error_date?: number;
+        last_error_message?: string;
+      };
     };
+    if (!data.ok || !data.result) {
+      return {
+        ok: false,
+        url: '',
+        hasCustomCertificate: false,
+        pendingUpdateCount: 0,
+        maxConnections: null,
+        allowedUpdates: [],
+        lastErrorDate: null,
+        lastErrorMessage: data.description || 'Could not read webhook info from Telegram.',
+      };
+    }
+    const rawErrorDate = Number(data.result.last_error_date || 0);
     return {
-      url: data.result?.url || '',
-      pendingUpdateCount: Number(data.result?.pending_update_count || 0),
+      ok: true,
+      url: data.result.url || '',
+      hasCustomCertificate: Boolean(data.result.has_custom_certificate),
+      pendingUpdateCount: Number(data.result.pending_update_count || 0),
+      maxConnections:
+        typeof data.result.max_connections === 'number'
+          ? data.result.max_connections
+          : null,
+      allowedUpdates: Array.isArray(data.result.allowed_updates)
+        ? data.result.allowed_updates.filter((u): u is string => typeof u === 'string')
+        : [],
+      lastErrorDate:
+        rawErrorDate > 0 ? new Date(rawErrorDate * 1000).toISOString() : null,
+      lastErrorMessage: data.result.last_error_message?.trim() || null,
     };
   } catch {
-    return { url: '', pendingUpdateCount: 0 };
+    return {
+      ok: false,
+      url: '',
+      hasCustomCertificate: false,
+      pendingUpdateCount: 0,
+      maxConnections: null,
+      allowedUpdates: [],
+      lastErrorDate: null,
+      lastErrorMessage: 'Unable to reach Telegram to verify webhook health.',
+    };
   } finally {
     clearTimeout(timeout);
   }
@@ -921,17 +996,27 @@ app.get('/api/admin/telegram/bot-info', requireFirebaseAdmin, async (_req, res) 
   if (!info) {
     res.status(502).json({
       configured: true,
+      webhookStatus: 'error' as TelegramWebhookHealth,
+      lastErrorMessage: 'Could not reach Telegram bot API. Double-check TELEGRAM_BOT_TOKEN.',
       error: 'Could not reach Telegram bot API. Double-check TELEGRAM_BOT_TOKEN.',
     });
     return;
   }
+  const webhookStatus = classifyTelegramWebhook(webhook);
   res.json({
     configured: true,
     botUsername: info.username,
     botName: info.firstName,
     webhookUrl: webhook.url,
-    webhookActive: Boolean(webhook.url),
+    webhookActive: webhookStatus === 'active',
+    webhookStatus,
+    hasCustomCertificate: webhook.hasCustomCertificate,
     pendingUpdateCount: webhook.pendingUpdateCount,
+    maxConnections: webhook.maxConnections,
+    allowedUpdates: webhook.allowedUpdates,
+    lastErrorDate: webhook.lastErrorDate,
+    lastErrorMessage: webhook.lastErrorMessage,
+    checkedAt: new Date().toISOString(),
   });
 });
 

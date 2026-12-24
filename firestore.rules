@@ -1,0 +1,243 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ==================== PRIMITIVE HELPERS ====================
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function userEmailLower() {
+      return request.auth.token.email.lower();
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidAdminEmail(email) {
+      return email is string
+        && email.size() >= 5
+        && email.size() <= 120
+        && email.matches('^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$');
+    }
+
+    function isSafeImageUrl(url) {
+      return url is string
+        && url.size() <= 500
+        && (
+          url == ''
+          || url.matches('^/[^/].*$')
+          || url.matches('^https?://.*$')
+        );
+    }
+
+    function isOwnerAdmin() {
+      return isVerifiedUser()
+        && request.auth.token.email is string
+        && userEmailLower() == 'paulmwaura254@gmail.com';
+    }
+
+    function isAdmin() {
+      return isOwnerAdmin() || (
+        isVerifiedUser()
+        && request.auth.token.email is string
+        && exists(/databases/$(database)/documents/admins/$(userEmailLower()))
+      );
+    }
+
+    // ==================== ENTITY VALIDATORS ====================
+    function isValidAdminDoc(data, docId) {
+      return data.keys().hasAll(['email', 'displayName', 'role', 'addedBy', 'createdAt'])
+        && data.keys().hasOnly(['email', 'displayName', 'role', 'addedBy', 'createdAt'])
+        && isValidAdminEmail(data.email)
+        && data.email == docId
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 80
+        && data.role in ['owner', 'admin']
+        && data.addedBy is string
+        && data.addedBy.size() >= 3
+        && data.addedBy.size() <= 120;
+    }
+
+    function isValidProduct(data) {
+      return data.keys().hasAll(['name', 'badge', 'sub', 'label', 'cap_color', 'price', 'stock', 'updatedAt'])
+        && data.keys().hasOnly(['name', 'badge', 'sub', 'label', 'cap_color', 'price', 'stock', 'image_url', 'createdAt', 'updatedAt'])
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && data.badge is string && data.badge.size() >= 1 && data.badge.size() <= 40
+        && data.sub is string && data.sub.size() >= 1 && data.sub.size() <= 80
+        && data.label is string && data.label.size() >= 1 && data.label.size() <= 12
+        && data.cap_color is string && data.cap_color.size() == 7 && data.cap_color.matches('^#[0-9a-fA-F]{6}$')
+        && (data.price is int || data.price is float) && data.price > 0 && data.price <= 10000
+        && data.stock is int && data.stock >= 0 && data.stock <= 100000
+        && (!('image_url' in data) || data.image_url == null || isSafeImageUrl(data.image_url));
+    }
+
+    function isValidOrder(data) {
+      return data.keys().hasAll([
+          'orderNumber',
+          'customer_name',
+          'customer_email',
+          'customer_phone',
+          'shipping_address',
+          'total_amount',
+          'status',
+          'items',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'orderNumber',
+          'customer_name',
+          'customer_email',
+          'customer_phone',
+          'shipping_address',
+          'total_amount',
+          'status',
+          'items',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.orderNumber is string && data.orderNumber.size() >= 1 && data.orderNumber.size() <= 32
+        && data.customer_name is string && data.customer_name.size() >= 2 && data.customer_name.size() <= 120
+        && data.customer_email is string && data.customer_email.size() >= 5 && data.customer_email.size() <= 160
+        && data.customer_phone is string && data.customer_phone.size() >= 6 && data.customer_phone.size() <= 40
+        && data.shipping_address is string && data.shipping_address.size() >= 5 && data.shipping_address.size() <= 260
+        && (data.total_amount is int || data.total_amount is float) && data.total_amount > 0 && data.total_amount <= 100000
+        && data.status in ['Pending', 'Processing', 'Shipped', 'Delivered', 'Cancelled']
+        && data.items is list && data.items.size() >= 1 && data.items.size() <= 40
+        && data.items[0] is map;
+    }
+
+    function isValidSettings(data) {
+      return data.keys().hasAll(['hero_image_url', 'lab_banner_image_url', 'content', 'updatedAt', 'updatedBy'])
+        && data.keys().hasOnly(['hero_image_url', 'lab_banner_image_url', 'content', 'updatedAt', 'updatedBy'])
+        && isSafeImageUrl(data.hero_image_url)
+        && isSafeImageUrl(data.lab_banner_image_url)
+        && data.content is map
+        && data.content.size() <= 40
+        && data.updatedBy is string && data.updatedBy.size() >= 3 && data.updatedBy.size() <= 120;
+    }
+
+    // ==================== ADMINS COLLECTION ====================
+    match /admins/{adminEmail} {
+      allow get: if isValidAdminEmail(adminEmail) && (
+        (isVerifiedUser() && request.auth.token.email is string && userEmailLower() == adminEmail)
+        || isAdmin()
+      );
+      allow list: if isAdmin();
+
+      allow create: if isValidAdminEmail(adminEmail)
+        && isValidAdminDoc(incoming(), adminEmail)
+        && incoming().addedBy == userEmailLower()
+        && incoming().createdAt == request.time
+        && isAdmin()
+        && (incoming().role == 'admin' || (incoming().role == 'owner' && adminEmail == 'paulmwaura254@gmail.com'));
+
+      allow update: if isValidAdminEmail(adminEmail)
+        && isValidAdminDoc(incoming(), adminEmail)
+        && isAdmin()
+        && incoming().email == existing().email
+        && incoming().role == existing().role
+        && incoming().addedBy == existing().addedBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName']);
+
+      allow delete: if isValidAdminEmail(adminEmail)
+        && isAdmin()
+        && adminEmail != 'paulmwaura254@gmail.com';
+    }
+
+    // ==================== PRODUCTS COLLECTION ====================
+    match /products/{productId} {
+      allow get: if isValidId(productId);
+      allow list: if true;
+
+      allow create: if isValidId(productId)
+        && isValidProduct(incoming())
+        && incoming().updatedAt == request.time
+        && (!('createdAt' in incoming()) || incoming().createdAt == request.time)
+        && isAdmin();
+
+      allow update: if isValidId(productId)
+        && isValidProduct(incoming())
+        && isAdmin()
+        && incoming().updatedAt == request.time
+        && (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt)
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'badge', 'sub', 'label', 'cap_color', 'price', 'stock', 'image_url', 'updatedAt'
+        ]);
+
+      allow delete: if isValidId(productId) && isAdmin();
+    }
+
+    // ==================== ORDERS COLLECTION (PII ISOLATED) ====================
+    match /orders/{orderId} {
+      allow get: if isValidId(orderId) && isAdmin();
+      allow list: if isAdmin();
+
+      allow create: if isValidId(orderId)
+        && isValidOrder(incoming())
+        && incoming().status == 'Pending'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(orderId)
+        && isValidOrder(incoming())
+        && isAdmin()
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().orderNumber == existing().orderNumber
+        && incoming().customer_name == existing().customer_name
+        && incoming().customer_email == existing().customer_email
+        && incoming().customer_phone == existing().customer_phone
+        && incoming().shipping_address == existing().shipping_address
+        && incoming().total_amount == existing().total_amount
+        && incoming().items == existing().items
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+
+      allow delete: if isValidId(orderId) && isAdmin();
+    }
+
+    // ==================== SETTINGS COLLECTION ====================
+    match /settings/{settingId} {
+      allow get: if settingId == 'storefront';
+      allow list: if false;
+
+      allow create: if settingId == 'storefront'
+        && isValidSettings(incoming())
+        && incoming().updatedAt == request.time
+        && incoming().updatedBy == userEmailLower()
+        && isAdmin();
+
+      allow update: if settingId == 'storefront'
+        && isValidSettings(incoming())
+        && incoming().updatedAt == request.time
+        && incoming().updatedBy == userEmailLower()
+        && isAdmin()
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'hero_image_url', 'lab_banner_image_url', 'content', 'updatedAt', 'updatedBy'
+        ]);
+
+      allow delete: if false;
+    }
+  }
+}

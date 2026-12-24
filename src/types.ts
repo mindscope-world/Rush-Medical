@@ -8,7 +8,7 @@ export type OrderStatus =
   | 'Cancelled';
 
 export interface Product {
-  id: number;
+  id: string;
   name: string;
   badge: string;
   sub: string;
@@ -21,16 +21,16 @@ export interface Product {
 }
 
 export interface OrderItem {
-  id: number;
-  order_id: number;
-  product_id: number | null;
-  product_name: string;
-  unit_price: number;
+  id?: string;
+  productId: string;
+  productName: string;
+  unitPrice: number;
   quantity: number;
 }
 
 export interface Order {
-  id: number;
+  id: string;
+  orderNumber: string;
   customer_name: string;
   customer_email: string;
   customer_phone: string;
@@ -50,7 +50,7 @@ export interface AdminStats {
 }
 
 export interface CartItem {
-  productId: number;
+  productId: string;
   name: string;
   price: number;
   qty: number;
@@ -59,13 +59,9 @@ export interface CartItem {
   image_url?: string | null;
 }
 
-export interface AuthStatus {
-  configured: boolean;
-  mode: 'env' | 'db' | 'setup';
-}
-
 export interface OrderReceipt {
-  orderId: number;
+  orderId: string;
+  orderNumber: string;
   totalAmount: number;
   customerName: string;
   shippingAddress: string;
@@ -87,4 +83,12 @@ export interface MediaAsset {
   label: string;
   source: 'studio' | 'upload';
   filename?: string;
+}
+
+export interface AdminMember {
+  email: string;
+  displayName: string;
+  role: 'owner' | 'admin';
+  addedBy: string;
+  createdAt: string;
 }

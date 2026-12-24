@@ -13,7 +13,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import type { CartItem, OrderReceipt, Product, StoreSettings } from '../types.ts';
+import type { CartItem, OrderReceipt, Product } from '../types.ts';
 import { BottleVisual } from './BottleVisual.tsx';
 import {
   buildTelUrl,
@@ -23,9 +23,14 @@ import {
   normalizeSiteContent,
   type SiteContent,
 } from '../lib/siteContent.ts';
-
-const DEFAULT_HERO_IMAGE = '/src/assets/images/hero_shake_trio_1798022971568.jpg';
-const DEFAULT_LAB_BANNER_IMAGE = '/src/assets/images/banner_lab_quality_1798022973462.jpg';
+import {
+  createCustomerOrder,
+  DEFAULT_HERO_IMAGE,
+  DEFAULT_LAB_BANNER_IMAGE,
+  fetchProducts as loadProductsFromDb,
+  fetchStoreSettings,
+  subscribeProducts,
+} from '../lib/storeService.ts';
 
 const CATEGORIES = ['All', 'Whey Isolate', 'Plant Based', 'Casein', 'Mass'] as const;
 type CategoryFilter = (typeof CATEGORIES)[number];
@@ -44,13 +49,11 @@ export function Storefront({ onNavigateAdmin }: StorefrontProps) {
   const [category, setCategory] = useState<CategoryFilter>('All');
 
   const [cart, setCart] = useState<CartItem[]>([]);
-  const [addedId, setAddedId] = useState<number | null>(null);
+  const [addedId, setAddedId] = useState<string | null>(null);
   const [cartOpen, setCartOpen] = useState(false);
 
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
-  const [searchResults, setSearchResults] = useState<Product[]>([]);
-  const [searching, setSearching] = useState(false);
 
   const [openFaq, setOpenFaq] = useState<number | null>(0);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -68,33 +71,39 @@ export function Storefront({ onNavigateAdmin }: StorefrontProps) {
   async function fetchProducts() {
     try {
       setLoadError(null);
-      const res = await fetch('/api/products');
-      if (!res.ok) throw new Error('Unable to load shakes right now.');
-      const data = (await res.json()) as Product[];
+      const data = await loadProductsFromDb();
       setProducts(data);
-    } catch (err) {
-      setLoadError(err instanceof Error ? err.message : 'Unable to load catalog.');
+    } catch {
+      setLoadError('Unable to load shakes right now.');
     } finally {
       setLoading(false);
     }
   }
 
   useEffect(() => {
-    fetchProducts();
-    fetch('/api/settings')
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: StoreSettings | null) => {
-        if (data?.hero_image_url) setHeroImage(data.hero_image_url);
-        if (data?.lab_banner_image_url) setLabBannerImage(data.lab_banner_image_url);
-        if (data?.content) {
-          const normalized = normalizeSiteContent(data.content);
-          setContent(normalized);
-          document.title = `${normalized.site_name} — Premium Gym Protein Shakes`;
-        }
+    const unsubscribe = subscribeProducts(
+      (data) => {
+        setProducts(data);
+        setLoadError(null);
+        setLoading(false);
+      },
+      () => {
+        setLoadError('Unable to load products right now.');
+        setLoading(false);
+      },
+    );
+    fetchStoreSettings()
+      .then((data) => {
+        if (data.hero_image_url) setHeroImage(data.hero_image_url);
+        if (data.lab_banner_image_url) setLabBannerImage(data.lab_banner_image_url);
+        const normalized = normalizeSiteContent(data.content);
+        setContent(normalized);
+        document.title = `${normalized.site_name} — Premium Gym Protein Shakes`;
       })
       .catch(() => {
         // Keep defaults if settings cannot be fetched
       });
+    return unsubscribe;
   }, []);
 
   useEffect(() => {
@@ -115,25 +124,13 @@ export function Storefront({ onNavigateAdmin }: StorefrontProps) {
     return () => window.clearTimeout(t);
   }, [toast]);
 
-  useEffect(() => {
-    if (!searchOpen) return;
-    let active = true;
-    const timer = window.setTimeout(async () => {
-      setSearching(true);
-      try {
-        const res = await fetch(`/api/products?q=${encodeURIComponent(searchQuery)}`);
-        if (!res.ok) return;
-        const data = (await res.json()) as Product[];
-        if (active) setSearchResults(data);
-      } finally {
-        if (active) setSearching(false);
-      }
-    }, 150);
-    return () => {
-      active = false;
-      window.clearTimeout(timer);
-    };
-  }, [searchOpen, searchQuery]);
+  const searchResults = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return products;
+    return products.filter((p) =>
+      `${p.name} ${p.sub} ${p.badge} ${p.label}`.toLowerCase().includes(q),
+    );
+  }, [products, searchQuery]);
 
   const filteredProducts = useMemo(() => {
     if (category === 'All') return products;
@@ -166,7 +163,7 @@ export function Storefront({ onNavigateAdmin }: StorefrontProps) {
 
   const receiptMessage = useMemo(() => {
     if (!receipt) return '';
-    return `Hi ${content.site_name}, I just placed Order #${receipt.orderId} ($${receipt.totalAmount.toFixed(2)}).`;
+    return `Hi ${content.site_name}, I just placed Order #${receipt.orderNumber} ($${receipt.totalAmount.toFixed(2)}).`;
   }, [receipt, content.site_name]);
 
   const contactTelUrl = buildTelUrl(content.contact_phone);
@@ -222,7 +219,7 @@ export function Storefront({ onNavigateAdmin }: StorefrontProps) {
     }, 900);
   }
 
-  function updateCartQty(productId: number, delta: number) {
+  function updateCartQty(productId: string, delta: number) {
     const prod = products.find((p) => p.id === productId);
     setCart((prev) =>
       prev
@@ -240,7 +237,7 @@ export function Storefront({ onNavigateAdmin }: StorefrontProps) {
     );
   }
 
-  function removeCartItem(productId: number) {
+  function removeCartItem(productId: string) {
     setCart((prev) => prev.filter((item) => item.productId !== productId));
   }
 
@@ -254,23 +251,20 @@ export function Storefront({ onNavigateAdmin }: StorefrontProps) {
 
     setSubmittingOrder(true);
     try {
-      const res = await fetch('/api/orders', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          customerName,
-          customerEmail,
-          customerPhone,
-          shippingAddress,
-          items: cart.map((i) => ({ productId: i.productId, qty: i.qty })),
-        }),
+      const createdReceipt = await createCustomerOrder({
+        customerName,
+        customerEmail,
+        customerPhone,
+        shippingAddress,
+        items: cart.map((i) => ({
+          productId: i.productId,
+          productName: i.name,
+          unitPrice: i.price,
+          quantity: i.qty,
+        })),
       });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || 'Order could not be placed.');
-      }
 
-      setReceipt(data as OrderReceipt);
+      setReceipt(createdReceipt);
       setCart([]);
       setCustomerName('');
       setCustomerEmail('');
@@ -278,7 +272,12 @@ export function Storefront({ onNavigateAdmin }: StorefrontProps) {
       setShippingAddress('');
       await fetchProducts();
     } catch (err) {
-      setCheckoutError(err instanceof Error ? err.message : 'Unable to place order.');
+      const message = err instanceof Error ? err.message : '';
+      if (message.startsWith('{')) {
+        setCheckoutError('Unable to place your order right now. Please try again.');
+      } else {
+        setCheckoutError(message || 'Unable to place order.');
+      }
     } finally {
       setSubmittingOrder(false);
     }
@@ -566,6 +565,19 @@ export function Storefront({ onNavigateAdmin }: StorefrontProps) {
               className="cursor-pointer rounded-lg bg-[#092035] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#143656]"
             >
               Retry
+            </button>
+          </div>
+        ) : products.length === 0 ? (
+          <div className="rounded-xl border border-[#dce6f0] bg-white p-10 text-center">
+            <p className="mb-3 text-sm text-[#52687c]">
+              No products are published in your store catalog yet.
+            </p>
+            <button
+              type="button"
+              onClick={onNavigateAdmin}
+              className="cursor-pointer rounded-lg bg-[#092035] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#143656]"
+            >
+              Add Products in Admin
             </button>
           </div>
         ) : filteredProducts.length === 0 ? (
@@ -984,9 +996,7 @@ export function Storefront({ onNavigateAdmin }: StorefrontProps) {
             />
           </div>
           <div className="min-h-0 flex-1 space-y-2 overflow-y-auto">
-            {searching ? (
-              <p className="py-6 text-center text-sm text-[#52687c]">Searching catalog…</p>
-            ) : searchResults.length === 0 ? (
+            {searchResults.length === 0 ? (
               <p className="py-6 text-center text-sm text-[#52687c]">
                 No shakes found for &ldquo;{searchQuery}&rdquo;.
               </p>
@@ -1068,7 +1078,7 @@ export function Storefront({ onNavigateAdmin }: StorefrontProps) {
                   <Check className="h-5 w-5" />
                 </div>
                 <h3 className="mb-1 text-lg font-bold text-[#092035]">
-                  Order #{receipt.orderId} Confirmed
+                  Order #{receipt.orderNumber} Confirmed
                 </h3>
                 <p className="mb-4 text-sm text-[#355a44]">
                   Thank you, {receipt.customerName}. Your shakes are reserved and preparing for
@@ -1322,7 +1332,7 @@ export function Storefront({ onNavigateAdmin }: StorefrontProps) {
                 </div>
               )}
               <p className="text-center text-[11.5px] text-[#52687c]">
-                Pay on delivery · Prices and stock verified on the server
+                Pay on delivery · Instant order confirmation
               </p>
             </form>
           )}

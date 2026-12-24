@@ -1,0 +1,214 @@
+{
+  "entities": {
+    "Admin": {
+      "title": "Admin",
+      "description": "Authorized store administrator keyed by lowercase verified email address.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 120,
+          "pattern": "^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$"
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "role": {
+          "type": "string",
+          "enum": ["owner", "admin"]
+        },
+        "addedBy": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["email", "displayName", "role", "addedBy", "createdAt"]
+    },
+    "Product": {
+      "title": "Product",
+      "description": "Protein shake catalog item displayed on the storefront.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "badge": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "sub": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 12
+        },
+        "cap_color": {
+          "type": "string",
+          "maxLength": 7,
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "price": {
+          "type": "number"
+        },
+        "stock": {
+          "type": "integer"
+        },
+        "image_url": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["name", "badge", "sub", "label", "cap_color", "price", "stock", "updatedAt"]
+    },
+    "OrderItem": {
+      "title": "OrderItem",
+      "description": "Line item snapshot inside a customer order.",
+      "type": "object",
+      "properties": {
+        "productId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "productName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "unitPrice": {
+          "type": "number"
+        },
+        "quantity": {
+          "type": "integer"
+        }
+      },
+      "required": ["productId", "productName", "unitPrice", "quantity"]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Customer checkout order containing PII restricted strictly to admins.",
+      "type": "object",
+      "properties": {
+        "orderNumber": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "customer_name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "customer_email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160
+        },
+        "customer_phone": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 40
+        },
+        "shipping_address": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 260
+        },
+        "total_amount": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Pending", "Processing", "Shipped", "Delivered", "Cancelled"]
+        },
+        "items": {
+          "type": "array",
+          "description": "Bounded list of up to 40 order line items."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "orderNumber",
+        "customer_name",
+        "customer_email",
+        "customer_phone",
+        "shipping_address",
+        "total_amount",
+        "status",
+        "items",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StorefrontSettings": {
+      "title": "StorefrontSettings",
+      "description": "Public storefront banner images, landing page copy, and contact numbers.",
+      "type": "object",
+      "properties": {
+        "hero_image_url": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "lab_banner_image_url": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "content": {
+          "type": "object"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedBy": {
+          "type": "string",
+          "maxLength": 120
+        }
+      },
+      "required": ["hero_image_url", "lab_banner_image_url", "content", "updatedAt", "updatedBy"]
+    }
+  },
+  "firestore": {
+    "/admins/{adminEmail}": {
+      "schema": { "$ref": "#/entities/Admin" },
+      "description": "Authorized store administrators keyed by lowercase email address."
+    },
+    "/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Public storefront protein shake catalog managed by admins."
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Customer orders (write-only create for guests, read/manage strictly for admins)."
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/StorefrontSettings" },
+      "description": "Public storefront images, site copy, and WhatsApp/Telegram contact settings."
+    }
+  }
+}

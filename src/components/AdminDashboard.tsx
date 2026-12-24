@@ -1,36 +1,61 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
+  createUserWithEmailAndPassword,
+  sendEmailVerification,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
+  signInWithPopup,
+  signOut,
+  updateProfile,
+  type User,
+} from 'firebase/auth';
+import {
   ArrowLeft,
   Camera,
   LogOut,
+  MailCheck,
   Pencil,
   Plus,
   RefreshCw,
   Search,
+  ShieldAlert,
   Trash2,
   X,
 } from 'lucide-react';
 import type {
+  AdminMember,
   AdminStats,
-  AuthStatus,
   MediaAsset,
   Order,
   OrderStatus,
   Product,
-  StoreSettings,
 } from '../types.ts';
 import { BottleVisual } from './BottleVisual.tsx';
 import { ContactSettingsPanel } from './ContactSettingsPanel.tsx';
 import { ImagePicker } from './ImagePicker.tsx';
 import { SiteContentEditor } from './SiteContentEditor.tsx';
+import { AdminTeamPanel } from './AdminTeamPanel.tsx';
+import { auth, googleProvider, OWNER_ADMIN_EMAIL } from '../lib/firebase.ts';
 import {
   DEFAULT_SITE_CONTENT,
   normalizeSiteContent,
   type SiteContent,
 } from '../lib/siteContent.ts';
-
-const DEFAULT_HERO_IMAGE = '/src/assets/images/hero_shake_trio_1798022971568.jpg';
-const DEFAULT_LAB_BANNER_IMAGE = '/src/assets/images/banner_lab_quality_1798022973462.jpg';
+import {
+  DEFAULT_HERO_IMAGE,
+  DEFAULT_LAB_BANNER_IMAGE,
+  fetchProducts,
+  fetchStoreSettings,
+  listAdmins,
+  listOrders,
+  removeProduct,
+  saveProduct,
+  saveStoreSettings,
+  seedStarterProducts,
+  subscribeProducts,
+  updateOrderStatus,
+  verifyAdminAccess,
+} from '../lib/storeService.ts';
 
 const ORDER_STATUSES: OrderStatus[] = [
   'Pending',
@@ -50,15 +75,13 @@ const STATUS_FILTERS: Array<'All' | OrderStatus> = [
 ];
 
 interface AdminDashboardProps {
-  token: string | null;
-  username: string | null;
-  onAuthenticated: (token: string, username: string) => void;
-  onLogout: () => void;
+  user: User | null;
+  authReady: boolean;
   onNavigateStore: () => void;
 }
 
 interface ProductFormState {
-  id: number | null;
+  id: string | null;
   name: string;
   badge: string;
   sub: string;
@@ -81,30 +104,91 @@ const EMPTY_FORM: ProductFormState = {
   image_url: '',
 };
 
+type AuthMode = 'signin' | 'signup' | 'reset';
+
+function mapAuthError(err: unknown): string {
+  const code =
+    err && typeof err === 'object' && 'code' in err ? String(err.code) : '';
+  switch (code) {
+    case 'auth/operation-not-allowed':
+      return 'Email/Password sign-in is not turned on yet. Open Firebase Console → Authentication → Sign-in method → Email/Password → Enable. Google Sign-In works immediately.';
+    case 'auth/popup-closed-by-user':
+      return 'Sign-in window was closed before completing.';
+    case 'auth/popup-blocked':
+      return 'Browser blocked the sign-in popup. Please allow popups for this site and try again.';
+    case 'auth/invalid-credential':
+    case 'auth/wrong-password':
+    case 'auth/user-not-found':
+      return 'Incorrect email or password. Use Reset Password if you need a new link.';
+    case 'auth/invalid-email':
+      return 'Please enter a valid email address.';
+    case 'auth/email-already-in-use':
+      return 'An account with this email already exists. Switch to Sign In or Reset Password.';
+    case 'auth/weak-password':
+      return 'Password must be at least 6 characters long.';
+    case 'auth/too-many-requests':
+      return 'Too many attempts. Please wait a moment and try again.';
+    case 'auth/network-request-failed':
+      return 'Network error. Please check your connection and try again.';
+    default:
+      if (err instanceof Error && err.message && !err.message.startsWith('{')) {
+        return err.message;
+      }
+      return 'Unable to complete authentication right now.';
+  }
+}
+
+function formatReadableError(err: unknown, fallback: string): string {
+  if (err instanceof Error) {
+    if (err.message.startsWith('{')) {
+      try {
+        const parsed = JSON.parse(err.message) as { error?: string };
+        const raw = String(parsed.error || '').toLowerCase();
+        if (raw.includes('permission') || raw.includes('insufficient')) {
+          return 'Permission denied by database rules. Make sure your email is verified and authorized under Admins, then sign out and back in.';
+        }
+        if (raw.includes('offline') || raw.includes('network') || raw.includes('unavailable')) {
+          return 'Database is temporarily unreachable. Check your internet connection and try again.';
+        }
+        if (raw.includes('unauthenticated')) {
+          return 'Your session expired. Please sign out and sign in again.';
+        }
+      } catch {
+        // Fall through to generic message
+      }
+      return fallback;
+    }
+    return err.message || fallback;
+  }
+  return fallback;
+}
+
 export function AdminDashboard({
-  token,
-  username,
-  onAuthenticated,
-  onLogout,
+  user,
+  authReady,
   onNavigateStore,
 }: AdminDashboardProps) {
-  const [authStatus, setAuthStatus] = useState<AuthStatus | null>(null);
-  const [authLoading, setAuthLoading] = useState(true);
-  const [authError, setAuthError] = useState<string | null>(null);
-
-  // Login / Setup fields
-  const [formUser, setFormUser] = useState('');
-  const [formPass, setFormPass] = useState('');
-  const [formConfirm, setFormConfirm] = useState('');
+  const [authMode, setAuthMode] = useState<AuthMode>('signin');
+  const [emailInput, setEmailInput] = useState('');
+  const [nameInput, setNameInput] = useState('');
+  const [passInput, setPassInput] = useState('');
+  const [confirmPassInput, setConfirmPassInput] = useState('');
   const [authSubmitting, setAuthSubmitting] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [authSuccess, setAuthSuccess] = useState<string | null>(null);
+
+  // Authorization check state
+  const [checkingAccess, setCheckingAccess] = useState(false);
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [verificationBusy, setVerificationBusy] = useState(false);
 
   // Dashboard state
   const [activeTab, setActiveTab] = useState<
-    'products' | 'orders' | 'images' | 'contact' | 'content'
+    'products' | 'orders' | 'images' | 'contact' | 'content' | 'admins'
   >('products');
-  const [stats, setStats] = useState<AdminStats | null>(null);
   const [products, setProducts] = useState<Product[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
+  const [admins, setAdmins] = useState<AdminMember[]>([]);
   const [assets, setAssets] = useState<MediaAsset[]>([]);
   const [heroImageDraft, setHeroImageDraft] = useState(DEFAULT_HERO_IMAGE);
   const [bannerImageDraft, setBannerImageDraft] = useState(DEFAULT_LAB_BANNER_IMAGE);
@@ -112,6 +196,7 @@ export function AdminDashboard({
   const [contentDraft, setContentDraft] = useState<SiteContent>(DEFAULT_SITE_CONTENT);
   const [savingSettings, setSavingSettings] = useState(false);
   const [savingContent, setSavingContent] = useState(false);
+  const [seedingCatalog, setSeedingCatalog] = useState(false);
   const [dataLoading, setDataLoading] = useState(false);
   const [dataError, setDataError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -130,141 +215,241 @@ export function AdminDashboard({
   const [deleteTarget, setDeleteTarget] = useState<Product | null>(null);
   const [deleting, setDeleting] = useState(false);
 
-  const authFetch = useCallback(
+  const checkAdminRole = useCallback(async (currentUser: User | null) => {
+    if (!currentUser || !currentUser.emailVerified) {
+      setIsAdmin(false);
+      setCheckingAccess(false);
+      return;
+    }
+    setCheckingAccess(true);
+    try {
+      const allowed = await verifyAdminAccess(currentUser);
+      setIsAdmin(allowed);
+    } catch {
+      setIsAdmin(false);
+    } finally {
+      setCheckingAccess(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!authReady) return;
+    void checkAdminRole(user);
+  }, [authReady, user, checkAdminRole]);
+
+  const mediaFetch = useCallback(
     async (url: string, options: RequestInit = {}) => {
+      if (!user) throw new Error('Please sign in first.');
+      const idToken = await user.getIdToken();
       const headers: Record<string, string> = {
         'Content-Type': 'application/json',
         ...((options.headers as Record<string, string>) || {}),
+        Authorization: `Bearer ${idToken}`,
       };
-      if (token) {
-        headers.Authorization = `Bearer ${token}`;
-      }
       const res = await fetch(url, { ...options, headers });
-      if (res.status === 401) {
-        onLogout();
-        throw new Error('Your session expired. Please sign in again.');
-      }
       const data = await res.json();
       if (!res.ok) {
-        throw new Error(data.error || 'Request failed.');
+        throw new Error(data.error || 'Media request failed.');
       }
       return data;
     },
-    [token, onLogout],
+    [user],
   );
 
-  useEffect(() => {
-    let active = true;
-    async function checkStatus() {
-      setAuthLoading(true);
-      try {
-        const res = await fetch('/api/auth/status');
-        if (!res.ok) throw new Error('Unable to reach server.');
-        const data = (await res.json()) as AuthStatus;
-        if (active) setAuthStatus(data);
-      } catch (err) {
-        if (active) {
-          setAuthError(err instanceof Error ? err.message : 'Connection error.');
-        }
-      } finally {
-        if (active) setAuthLoading(false);
-      }
-    }
-    checkStatus();
-    return () => {
-      active = false;
-    };
-  }, []);
-
   const loadDashboard = useCallback(async () => {
-    if (!token) return;
+    if (!user || !user.emailVerified || !isAdmin) return;
     setDataLoading(true);
     setDataError(null);
     try {
-      const [statsRes, prodsRes, ordersRes, assetsRes, settingsRes] = await Promise.all([
-        authFetch('/api/admin/stats'),
-        authFetch('/api/products'),
-        authFetch('/api/admin/orders'),
-        authFetch('/api/admin/assets'),
-        authFetch('/api/settings'),
-      ]);
-      setStats(statsRes as AdminStats);
-      setProducts(prodsRes as Product[]);
-      setOrders(ordersRes as Order[]);
+      const [prodsRes, ordersRes, settingsRes, adminsRes, assetsRes] =
+        await Promise.all([
+          fetchProducts(),
+          listOrders(),
+          fetchStoreSettings(),
+          listAdmins(),
+          mediaFetch('/api/admin/assets').catch(() => [] as MediaAsset[]),
+        ]);
+      setProducts(prodsRes);
+      setOrders(ordersRes);
+      setAdmins(adminsRes);
       setAssets(assetsRes as MediaAsset[]);
-      const settings = settingsRes as StoreSettings;
-      if (settings.hero_image_url) setHeroImageDraft(settings.hero_image_url);
-      if (settings.lab_banner_image_url) setBannerImageDraft(settings.lab_banner_image_url);
-      if (settings.content) {
-        const normalized = normalizeSiteContent(settings.content);
-        setSavedContent(normalized);
-        setContentDraft(normalized);
-      }
+      setHeroImageDraft(settingsRes.hero_image_url || DEFAULT_HERO_IMAGE);
+      setBannerImageDraft(settingsRes.lab_banner_image_url || DEFAULT_LAB_BANNER_IMAGE);
+      const normalized = normalizeSiteContent(settingsRes.content);
+      setSavedContent(normalized);
+      setContentDraft(normalized);
     } catch (err) {
-      setDataError(err instanceof Error ? err.message : 'Unable to load dashboard data.');
+      setDataError(formatReadableError(err, 'Unable to load dashboard data.'));
     } finally {
       setDataLoading(false);
     }
-  }, [token, authFetch]);
+  }, [user, isAdmin, mediaFetch]);
 
   useEffect(() => {
-    if (token) {
-      loadDashboard();
-    }
-  }, [token, loadDashboard]);
+    if (!user || !user.emailVerified || !isAdmin) return;
+    void loadDashboard();
+    const unsubscribeProducts = subscribeProducts(
+      (nextProducts) => {
+        setProducts(nextProducts);
+      },
+      (err) => {
+        setDataError(formatReadableError(err, 'Unable to sync products.'));
+      },
+    );
+    return unsubscribeProducts;
+  }, [user, isAdmin, loadDashboard]);
 
   useEffect(() => {
     if (!notice) return;
-    const t = window.setTimeout(() => setNotice(null), 2600);
+    const t = window.setTimeout(() => setNotice(null), 3000);
     return () => window.clearTimeout(t);
   }, [notice]);
 
-  async function handleSetupSubmit(e: FormEvent) {
-    e.preventDefault();
-    setAuthError(null);
-    if (formPass !== formConfirm) {
-      setAuthError('Passwords do not match.');
-      return;
-    }
+  const stats: AdminStats = useMemo(() => {
+    const revenue = orders
+      .filter((o) => o.status !== 'Cancelled')
+      .reduce((sum, o) => sum + Number(o.total_amount || 0), 0);
+    const pendingOrders = orders.filter((o) => o.status === 'Pending').length;
+    const lowStock = products.filter((p) => p.stock <= 10).length;
+    return {
+      revenue: Number(revenue.toFixed(2)),
+      totalOrders: orders.length,
+      pendingOrders,
+      totalProducts: products.length,
+      lowStock,
+    };
+  }, [orders, products]);
 
+  async function handleGoogleSignIn() {
+    setAuthError(null);
+    setAuthSuccess(null);
     setAuthSubmitting(true);
     try {
-      const res = await fetch('/api/auth/setup', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username: formUser, password: formPass }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Setup failed.');
-      setAuthStatus({ configured: true, mode: 'db' });
-      setFormPass('');
-      setFormConfirm('');
-      onAuthenticated(data.token, data.username);
+      await signInWithPopup(auth, googleProvider);
     } catch (err) {
-      setAuthError(err instanceof Error ? err.message : 'Setup failed.');
+      setAuthError(mapAuthError(err));
     } finally {
       setAuthSubmitting(false);
     }
   }
 
-  async function handleLoginSubmit(e: FormEvent) {
+  async function handleEmailAuthSubmit(e: FormEvent) {
     e.preventDefault();
     setAuthError(null);
+    setAuthSuccess(null);
+
+    const cleanEmail = emailInput.trim();
+    if (!cleanEmail) {
+      setAuthError('Please enter your email address.');
+      return;
+    }
+
+    if (authMode === 'reset') {
+      setAuthSubmitting(true);
+      try {
+        await sendPasswordResetEmail(auth, cleanEmail);
+        setAuthSuccess(
+          `Password reset link sent to ${cleanEmail}. Check your inbox and spam folder.`,
+        );
+      } catch (err) {
+        setAuthError(mapAuthError(err));
+      } finally {
+        setAuthSubmitting(false);
+      }
+      return;
+    }
+
+    if (authMode === 'signup') {
+      if (passInput !== confirmPassInput) {
+        setAuthError('Passwords do not match.');
+        return;
+      }
+      setAuthSubmitting(true);
+      try {
+        const cred = await createUserWithEmailAndPassword(auth, cleanEmail, passInput);
+        if (nameInput.trim()) {
+          await updateProfile(cred.user, { displayName: nameInput.trim().slice(0, 80) });
+        }
+        await sendEmailVerification(cred.user);
+        setPassInput('');
+        setConfirmPassInput('');
+        setAuthSuccess(
+          `Account created! We sent a verification email to ${cleanEmail}.`,
+        );
+      } catch (err) {
+        setAuthError(mapAuthError(err));
+      } finally {
+        setAuthSubmitting(false);
+      }
+      return;
+    }
+
+    // Sign in mode
     setAuthSubmitting(true);
     try {
-      const res = await fetch('/api/auth/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username: formUser, password: formPass }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Sign in failed.');
-      setFormPass('');
-      onAuthenticated(data.token, data.username);
+      await signInWithEmailAndPassword(auth, cleanEmail, passInput);
+      setPassInput('');
     } catch (err) {
-      setAuthError(err instanceof Error ? err.message : 'Sign in failed.');
+      setAuthError(mapAuthError(err));
     } finally {
       setAuthSubmitting(false);
+    }
+  }
+
+  async function handleResendVerification() {
+    if (!user) return;
+    setVerificationBusy(true);
+    setAuthError(null);
+    setAuthSuccess(null);
+    try {
+      await sendEmailVerification(user);
+      setAuthSuccess(`Verification email resent to ${user.email}.`);
+    } catch (err) {
+      setAuthError(mapAuthError(err));
+    } finally {
+      setVerificationBusy(false);
+    }
+  }
+
+  async function handleRecheckVerification() {
+    if (!user) return;
+    setVerificationBusy(true);
+    setAuthError(null);
+    setAuthSuccess(null);
+    try {
+      await user.reload();
+      await user.getIdToken(true);
+      const refreshed = auth.currentUser;
+      if (refreshed?.emailVerified) {
+        await checkAdminRole(refreshed);
+      } else {
+        setAuthError('Your email is still not verified yet. Open the link in your inbox first.');
+      }
+    } catch (err) {
+      setAuthError(mapAuthError(err));
+    } finally {
+      setVerificationBusy(false);
+    }
+  }
+
+  async function handleSignOut() {
+    setAuthError(null);
+    setAuthSuccess(null);
+    setIsAdmin(false);
+    await signOut(auth);
+  }
+
+  async function handleSeedStarter() {
+    setSeedingCatalog(true);
+    setDataError(null);
+    try {
+      await seedStarterProducts();
+      setNotice('Loaded 6 starter shakes into your catalog.');
+      await loadDashboard();
+    } catch (err) {
+      setDataError(formatReadableError(err, 'Unable to load starter catalog.'));
+    } finally {
+      setSeedingCatalog(false);
     }
   }
 
@@ -306,22 +491,15 @@ export function AdminDashboard({
     };
     try {
       if (productForm.id !== null) {
-        await authFetch(`/api/admin/products/${productForm.id}`, {
-          method: 'PUT',
-          body: JSON.stringify(payload),
-        });
-        setNotice(`Updated ${productForm.name}.`);
+        await saveProduct(payload, productForm.id);
+        setNotice(`Updated ${productForm.name} in your cloud catalog.`);
       } else {
-        await authFetch('/api/admin/products', {
-          method: 'POST',
-          body: JSON.stringify(payload),
-        });
-        setNotice(`Added ${productForm.name} to the catalog.`);
+        await saveProduct(payload, null);
+        setNotice(`Saved ${productForm.name} permanently to your cloud catalog.`);
       }
       setModalOpen(false);
-      await loadDashboard();
     } catch (err) {
-      setProductError(err instanceof Error ? err.message : 'Unable to save product.');
+      setProductError(formatReadableError(err, 'Unable to save product.'));
     } finally {
       setSavingProduct(false);
     }
@@ -331,81 +509,75 @@ export function AdminDashboard({
     if (!deleteTarget) return;
     setDeleting(true);
     try {
-      await authFetch(`/api/admin/products/${deleteTarget.id}`, {
-        method: 'DELETE',
-      });
+      await removeProduct(deleteTarget.id);
       setNotice(`Removed ${deleteTarget.name}.`);
       setDeleteTarget(null);
       await loadDashboard();
     } catch (err) {
-      setDataError(err instanceof Error ? err.message : 'Unable to delete product.');
+      setDataError(formatReadableError(err, 'Unable to delete product.'));
       setDeleteTarget(null);
     } finally {
       setDeleting(false);
     }
   }
 
-  async function handleOrderStatus(orderId: number, status: OrderStatus) {
+  async function handleOrderStatus(order: Order, status: OrderStatus) {
     try {
-      await authFetch(`/api/admin/orders/${orderId}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ status }),
-      });
-      setNotice(`Order #${orderId} updated to ${status}.`);
+      await updateOrderStatus(order.id, status);
+      setNotice(`Order #${order.orderNumber} updated to ${status}.`);
       await loadDashboard();
     } catch (err) {
-      setDataError(err instanceof Error ? err.message : 'Unable to update order.');
+      setDataError(formatReadableError(err, 'Unable to update order.'));
     }
   }
 
   async function handleUploadImage(dataUrl: string): Promise<string> {
-    const res = (await authFetch('/api/admin/uploads', {
+    const res = (await mediaFetch('/api/admin/uploads', {
       method: 'POST',
       body: JSON.stringify({ dataUrl }),
     })) as { url: string };
-    const nextAssets = (await authFetch('/api/admin/assets')) as MediaAsset[];
+    const nextAssets = (await mediaFetch('/api/admin/assets')) as MediaAsset[];
     setAssets(nextAssets);
     return res.url;
   }
 
   async function handleDeleteAsset(filename: string): Promise<void> {
-    await authFetch(`/api/admin/uploads/${encodeURIComponent(filename)}`, {
+    await mediaFetch(`/api/admin/uploads/${encodeURIComponent(filename)}`, {
       method: 'DELETE',
     });
-    const nextAssets = (await authFetch('/api/admin/assets')) as MediaAsset[];
+    const nextAssets = (await mediaFetch('/api/admin/assets')) as MediaAsset[];
     setAssets(nextAssets);
     setNotice('Deleted uploaded image.');
   }
 
   async function handleSaveStorefrontImages() {
+    if (!user?.email) return;
     setSavingSettings(true);
     setDataError(null);
     try {
-      const updated = (await authFetch('/api/admin/settings', {
-        method: 'PUT',
-        body: JSON.stringify({
+      const updated = await saveStoreSettings(
+        {
           hero_image_url: heroImageDraft.trim() || DEFAULT_HERO_IMAGE,
           lab_banner_image_url: bannerImageDraft.trim() || DEFAULT_LAB_BANNER_IMAGE,
-        }),
-      })) as StoreSettings;
+        },
+        user.email,
+      );
       setHeroImageDraft(updated.hero_image_url);
       setBannerImageDraft(updated.lab_banner_image_url);
       setNotice('Storefront images saved.');
     } catch (err) {
-      setDataError(err instanceof Error ? err.message : 'Unable to save storefront images.');
+      setDataError(formatReadableError(err, 'Unable to save storefront images.'));
     } finally {
       setSavingSettings(false);
     }
   }
 
   async function handleSaveSiteContent(nextContent: SiteContent) {
+    if (!user?.email) return;
     setSavingContent(true);
     setDataError(null);
     try {
-      const updated = (await authFetch('/api/admin/settings', {
-        method: 'PUT',
-        body: JSON.stringify({ content: nextContent }),
-      })) as StoreSettings;
+      const updated = await saveStoreSettings({ content: nextContent }, user.email);
       const normalized = normalizeSiteContent(updated.content);
       setSavedContent(normalized);
       setContentDraft(normalized);
@@ -413,7 +585,7 @@ export function AdminDashboard({
         activeTab === 'contact' ? 'Contact numbers saved.' : 'Website content saved.',
       );
     } catch (err) {
-      setDataError(err instanceof Error ? err.message : 'Unable to save website content.');
+      setDataError(formatReadableError(err, 'Unable to save website content.'));
     } finally {
       setSavingContent(false);
     }
@@ -440,10 +612,22 @@ export function AdminDashboard({
     return orders.filter((o) => o.status === orderFilter);
   }, [orders, orderFilter]);
 
-  // ==================== AUTHENTICATION SCREEN ====================
-  if (!token) {
-    const isSetup = authStatus?.mode === 'setup';
+  // ==================== LOADING GATE ====================
+  if (!authReady || checkingAccess) {
+    return (
+      <div className="flex min-h-screen flex-col items-center justify-center bg-[#edf3f9] px-4 py-12">
+        <div className="w-full max-w-md rounded-2xl border border-[#dce6f0] bg-white p-8 text-center shadow-[0_12px_32px_rgba(9,32,53,0.08)]">
+          <div className="mx-auto mb-3 h-7 w-7 animate-spin rounded-full border-2 border-[#d2dfec] border-t-[#092035]" />
+          <p className="text-sm font-medium text-[#52687c]">
+            Verifying admin access…
+          </p>
+        </div>
+      </div>
+    );
+  }
 
+  // ==================== SIGN-IN / SIGN-UP / PASSWORD RESET ====================
+  if (!user) {
     return (
       <div className="flex min-h-screen flex-col items-center justify-center bg-[#edf3f9] px-4 py-8 sm:px-6 sm:py-12">
         <div className="w-full max-w-md rounded-2xl border border-[#dce6f0] bg-white p-6 shadow-[0_12px_32px_rgba(9,32,53,0.08)] sm:p-8">
@@ -461,127 +645,300 @@ export function AdminDashboard({
             </button>
           </div>
 
-          {authLoading ? (
-            <div className="py-10 text-center text-sm text-[#52687c]">
-              Checking admin configuration…
-            </div>
-          ) : isSetup ? (
-            <form onSubmit={handleSetupSubmit} className="space-y-4">
+          <div className="mb-5">
+            <h1 className="mb-1 text-2xl font-bold text-[#092035]">
+              {authMode === 'signup'
+                ? 'Create Admin Account'
+                : authMode === 'reset'
+                  ? 'Reset Password'
+                  : 'Admin Sign In'}
+            </h1>
+            <p className="text-sm leading-relaxed text-[#52687c]">
+              {authMode === 'signup'
+                ? 'Register with an authorized admin email and verify your inbox.'
+                : authMode === 'reset'
+                  ? 'Enter your admin email to receive a password reset link.'
+                  : 'Sign in with Google or your email to manage RushModa.'}
+            </p>
+          </div>
+
+          {/* Primary Google Sign-In */}
+          <button
+            type="button"
+            disabled={authSubmitting}
+            onClick={handleGoogleSignIn}
+            className="flex h-11 w-full cursor-pointer items-center justify-center gap-2.5 rounded-lg border border-[#cbd9e8] bg-white px-4 text-sm font-semibold text-[#092035] transition-colors hover:bg-[#f4f7fb] disabled:opacity-65"
+          >
+            <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+              <path
+                fill="#4285F4"
+                d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92a5.06 5.06 0 0 1-2.2 3.32v2.77h3.57c2.08-1.92 3.27-4.74 3.27-8.1z"
+              />
+              <path
+                fill="#34A853"
+                d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
+              />
+              <path
+                fill="#FBBC05"
+                d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"
+              />
+              <path
+                fill="#EA4335"
+                d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"
+              />
+            </svg>
+            <span>Continue with Google</span>
+          </button>
+
+          <div className="my-5 flex items-center gap-3">
+            <div className="h-px flex-1 bg-[#e4ecf4]" />
+            <span className="text-[11px] font-semibold tracking-wide text-[#647b91] uppercase">
+              Or use email
+            </span>
+            <div className="h-px flex-1 bg-[#e4ecf4]" />
+          </div>
+
+          {/* Mode tabs */}
+          <div className="mb-4 grid grid-cols-3 gap-1 rounded-lg bg-[#e8eff7] p-1">
+            {(
+              [
+                ['signin', 'Sign In'],
+                ['signup', 'Create'],
+                ['reset', 'Reset'],
+              ] as const
+            ).map(([mode, label]) => (
+              <button
+                key={mode}
+                type="button"
+                onClick={() => {
+                  setAuthMode(mode);
+                  setAuthError(null);
+                  setAuthSuccess(null);
+                }}
+                className={`cursor-pointer rounded-md py-1.5 text-xs font-semibold transition-colors ${
+                  authMode === mode
+                    ? 'bg-white text-[#092035] shadow-sm'
+                    : 'text-[#52687c] hover:text-[#092035]'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          {authError && (
+            <p className="mb-4 rounded-lg bg-[#fee2e2] px-3 py-2 text-xs leading-relaxed font-medium text-[#991b1b]">
+              {authError}
+            </p>
+          )}
+          {authSuccess && (
+            <p className="mb-4 rounded-lg bg-[#f0fdf4] px-3 py-2 text-xs leading-relaxed font-medium text-[#166534]">
+              {authSuccess}
+            </p>
+          )}
+
+          <form onSubmit={handleEmailAuthSubmit} className="space-y-3.5">
+            {authMode === 'signup' && (
               <div>
-                <h1 className="mb-1.5 text-2xl font-bold text-[#092035]">
-                  Create Admin Account
-                </h1>
-                <p className="text-sm leading-relaxed text-[#52687c]">
-                  First-time setup. Choose a username and password (8+ characters) to lock and
-                  protect your store dashboard.
-                </p>
-              </div>
-              {authError && (
-                <p className="rounded-lg bg-[#fee2e2] px-3 py-2 text-xs font-medium text-[#991b1b]">
-                  {authError}
-                </p>
-              )}
-              <div>
-                <label className="mb-1.5 block text-xs font-semibold text-[#092035]">
-                  Username
+                <label className="mb-1 block text-xs font-semibold text-[#092035]">
+                  Full Name
                 </label>
                 <input
                   type="text"
-                  required
-                  minLength={3}
-                  value={formUser}
-                  onChange={(e) => setFormUser(e.target.value)}
-                  placeholder="e.g. storeadmin"
+                  maxLength={80}
+                  value={nameInput}
+                  onChange={(e) => setNameInput(e.target.value)}
+                  placeholder="e.g. Paul Mwaura"
+                  autoComplete="name"
                   className="h-11 w-full rounded-lg border border-[#cbd9e8] bg-[#f8fbff] px-3.5 text-base text-[#092035] focus:border-[#143656] focus:bg-white focus:outline-none sm:text-sm"
                 />
               </div>
+            )}
+
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-[#092035]">
+                Email Address
+              </label>
+              <input
+                type="email"
+                required
+                value={emailInput}
+                onChange={(e) => setEmailInput(e.target.value)}
+                placeholder="you@example.com"
+                autoComplete="email"
+                className="h-11 w-full rounded-lg border border-[#cbd9e8] bg-[#f8fbff] px-3.5 text-base text-[#092035] focus:border-[#143656] focus:bg-white focus:outline-none sm:text-sm"
+              />
+            </div>
+
+            {authMode !== 'reset' && (
               <div>
-                <label className="mb-1.5 block text-xs font-semibold text-[#092035]">
-                  Password
-                </label>
+                <div className="mb-1 flex items-center justify-between">
+                  <label className="text-xs font-semibold text-[#092035]">Password</label>
+                  {authMode === 'signin' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAuthMode('reset');
+                        setAuthError(null);
+                        setAuthSuccess(null);
+                      }}
+                      className="cursor-pointer text-[11.5px] font-semibold text-[#143656] hover:underline"
+                    >
+                      Forgot password?
+                    </button>
+                  )}
+                </div>
                 <input
                   type="password"
                   required
-                  minLength={8}
-                  value={formPass}
-                  onChange={(e) => setFormPass(e.target.value)}
-                  placeholder="At least 8 characters"
+                  minLength={authMode === 'signup' ? 6 : undefined}
+                  value={passInput}
+                  onChange={(e) => setPassInput(e.target.value)}
+                  autoComplete={
+                    authMode === 'signup' ? 'new-password' : 'current-password'
+                  }
+                  placeholder={
+                    authMode === 'signup' ? 'At least 6 characters' : 'Enter password'
+                  }
                   className="h-11 w-full rounded-lg border border-[#cbd9e8] bg-[#f8fbff] px-3.5 text-base text-[#092035] focus:border-[#143656] focus:bg-white focus:outline-none sm:text-sm"
                 />
               </div>
+            )}
+
+            {authMode === 'signup' && (
               <div>
-                <label className="mb-1.5 block text-xs font-semibold text-[#092035]">
+                <label className="mb-1 block text-xs font-semibold text-[#092035]">
                   Confirm Password
                 </label>
                 <input
                   type="password"
                   required
-                  minLength={8}
-                  value={formConfirm}
-                  onChange={(e) => setFormConfirm(e.target.value)}
+                  minLength={6}
+                  value={confirmPassInput}
+                  onChange={(e) => setConfirmPassInput(e.target.value)}
+                  autoComplete="new-password"
                   placeholder="Re-enter password"
                   className="h-11 w-full rounded-lg border border-[#cbd9e8] bg-[#f8fbff] px-3.5 text-base text-[#092035] focus:border-[#143656] focus:bg-white focus:outline-none sm:text-sm"
                 />
               </div>
-              <button
-                type="submit"
-                disabled={authSubmitting}
-                className="h-11 w-full cursor-pointer rounded-lg bg-[#092035] text-sm font-semibold text-white transition-colors hover:bg-[#143656] disabled:opacity-65"
-              >
-                {authSubmitting ? 'Saving…' : 'Claim Admin Access'}
-              </button>
-              <p className="text-center text-xs text-[#52687c]">
-                For production deployments, you can also set <code className="font-mono">ADMIN_USER</code> and <code className="font-mono">ADMIN_PASS</code> in Secrets.
-              </p>
-            </form>
-          ) : (
-            <form onSubmit={handleLoginSubmit} className="space-y-4">
-              <div>
-                <h1 className="mb-1.5 text-2xl font-bold text-[#092035]">Admin Sign In</h1>
-                <p className="text-sm text-[#52687c]">
-                  Sign in to manage protein shakes, stock levels, and customer orders.
-                </p>
-              </div>
-              {authError && (
-                <p className="rounded-lg bg-[#fee2e2] px-3 py-2 text-xs font-medium text-[#991b1b]">
-                  {authError}
-                </p>
-              )}
-              <div>
-                <label className="mb-1.5 block text-xs font-semibold text-[#092035]">
-                  Username
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={formUser}
-                  onChange={(e) => setFormUser(e.target.value)}
-                  autoComplete="username"
-                  className="h-11 w-full rounded-lg border border-[#cbd9e8] bg-[#f8fbff] px-3.5 text-base text-[#092035] focus:border-[#143656] focus:bg-white focus:outline-none sm:text-sm"
-                />
-              </div>
-              <div>
-                <label className="mb-1.5 block text-xs font-semibold text-[#092035]">
-                  Password
-                </label>
-                <input
-                  type="password"
-                  required
-                  value={formPass}
-                  onChange={(e) => setFormPass(e.target.value)}
-                  autoComplete="current-password"
-                  className="h-11 w-full rounded-lg border border-[#cbd9e8] bg-[#f8fbff] px-3.5 text-base text-[#092035] focus:border-[#143656] focus:bg-white focus:outline-none sm:text-sm"
-                />
-              </div>
-              <button
-                type="submit"
-                disabled={authSubmitting}
-                className="h-11 w-full cursor-pointer rounded-lg bg-[#092035] text-sm font-semibold text-white transition-colors hover:bg-[#143656] disabled:opacity-65"
-              >
-                {authSubmitting ? 'Signing in…' : 'Sign In'}
-              </button>
-            </form>
+            )}
+
+            <button
+              type="submit"
+              disabled={authSubmitting}
+              className="h-11 w-full cursor-pointer rounded-lg bg-[#092035] text-sm font-semibold text-white transition-colors hover:bg-[#143656] disabled:opacity-65"
+            >
+              {authSubmitting
+                ? 'Please wait…'
+                : authMode === 'signup'
+                  ? 'Create Account'
+                  : authMode === 'reset'
+                    ? 'Send Password Reset Email'
+                    : 'Sign In'}
+            </button>
+          </form>
+
+          <p className="mt-5 text-center text-[11.5px] leading-relaxed text-[#647b91]">
+            Accounts and passwords are stored permanently in the cloud so they never reset
+            when the server restarts.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  // ==================== EMAIL VERIFICATION GATE ====================
+  if (!user.emailVerified) {
+    return (
+      <div className="flex min-h-screen flex-col items-center justify-center bg-[#edf3f9] px-4 py-10 sm:px-6">
+        <div className="w-full max-w-md rounded-2xl border border-[#dce6f0] bg-white p-6 text-center shadow-[0_12px_32px_rgba(9,32,53,0.08)] sm:p-8">
+          <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-[#e5eef7] text-[#092035]">
+            <MailCheck className="h-6 w-6" />
+          </div>
+          <h1 className="mb-2 text-xl font-bold text-[#092035]">Verify Your Email</h1>
+          <p className="mb-5 text-sm leading-relaxed text-[#52687c]">
+            Before entering the RushModa admin dashboard, please open the verification link
+            sent to <strong className="text-[#092035]">{user.email}</strong>.
+          </p>
+
+          {authError && (
+            <p className="mb-4 rounded-lg bg-[#fee2e2] px-3 py-2 text-xs font-medium text-[#991b1b]">
+              {authError}
+            </p>
           )}
+          {authSuccess && (
+            <p className="mb-4 rounded-lg bg-[#f0fdf4] px-3 py-2 text-xs font-medium text-[#166534]">
+              {authSuccess}
+            </p>
+          )}
+
+          <div className="space-y-2.5">
+            <button
+              type="button"
+              disabled={verificationBusy}
+              onClick={handleRecheckVerification}
+              className="h-11 w-full cursor-pointer rounded-lg bg-[#092035] text-sm font-semibold text-white hover:bg-[#143656] disabled:opacity-65"
+            >
+              {verificationBusy ? 'Checking…' : "I've Verified — Recheck"}
+            </button>
+            <button
+              type="button"
+              disabled={verificationBusy}
+              onClick={handleResendVerification}
+              className="h-10 w-full cursor-pointer rounded-lg border border-[#cbd9e8] bg-white text-sm font-semibold text-[#092035] hover:bg-[#f4f7fb] disabled:opacity-65"
+            >
+              Resend Verification Email
+            </button>
+            <button
+              type="button"
+              onClick={handleSignOut}
+              className="h-10 w-full cursor-pointer rounded-lg text-xs font-semibold text-[#52687c] hover:text-[#092035]"
+            >
+              Sign Out
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // ==================== UNAUTHORIZED EMAIL GATE ====================
+  if (!isAdmin) {
+    return (
+      <div className="flex min-h-screen flex-col items-center justify-center bg-[#edf3f9] px-4 py-10 sm:px-6">
+        <div className="w-full max-w-md rounded-2xl border border-[#dce6f0] bg-white p-6 text-center shadow-[0_12px_32px_rgba(9,32,53,0.08)] sm:p-8">
+          <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-[#fef2f2] text-[#991b1b]">
+            <ShieldAlert className="h-6 w-6" />
+          </div>
+          <h1 className="mb-2 text-xl font-bold text-[#092035]">Access Restricted</h1>
+          <p className="mb-5 text-sm leading-relaxed text-[#52687c]">
+            You are signed in as <strong className="text-[#092035]">{user.email}</strong>,
+            which is not listed as an admin yet. Ask the store owner ({OWNER_ADMIN_EMAIL})
+            or an existing admin to add this email under the <strong>Admins</strong> tab.
+          </p>
+          <div className="space-y-2.5">
+            <button
+              type="button"
+              onClick={() => void checkAdminRole(user)}
+              className="h-11 w-full cursor-pointer rounded-lg bg-[#092035] text-sm font-semibold text-white hover:bg-[#143656]"
+            >
+              Recheck Access
+            </button>
+            <button
+              type="button"
+              onClick={handleSignOut}
+              className="h-10 w-full cursor-pointer rounded-lg border border-[#cbd9e8] bg-white text-sm font-semibold text-[#092035] hover:bg-[#f4f7fb]"
+            >
+              Sign Out
+            </button>
+            <button
+              type="button"
+              onClick={onNavigateStore}
+              className="h-10 w-full cursor-pointer rounded-lg text-xs font-semibold text-[#52687c] hover:text-[#092035]"
+            >
+              Back to Storefront
+            </button>
+          </div>
         </div>
       </div>
     );
@@ -605,8 +962,10 @@ export function AdminDashboard({
           </div>
 
           <div className="flex shrink-0 items-center gap-2 sm:gap-3">
-            {username && (
-              <span className="hidden text-xs text-white/75 md:inline">{username}</span>
+            {user.email && (
+              <span className="hidden max-w-[200px] truncate text-xs text-white/75 md:inline">
+                {user.email}
+              </span>
             )}
             <button
               type="button"
@@ -619,7 +978,7 @@ export function AdminDashboard({
             </button>
             <button
               type="button"
-              onClick={onLogout}
+              onClick={handleSignOut}
               className="flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg bg-white px-2.5 text-xs font-semibold text-[#092035] whitespace-nowrap hover:bg-[#e8f0f7] sm:px-3.5"
             >
               <LogOut className="h-3.5 w-3.5" />
@@ -656,37 +1015,35 @@ export function AdminDashboard({
           <div className="rounded-xl border border-[#dce6f0] bg-white p-4 sm:p-5">
             <p className="mb-1 text-xs font-medium text-[#52687c] sm:mb-1.5">Total Revenue</p>
             <p className="font-mono text-xl font-bold text-[#092035] tabular-nums sm:text-2xl">
-              ${stats ? stats.revenue.toFixed(2) : '0.00'}
+              ${stats.revenue.toFixed(2)}
             </p>
             <p className="mt-1 text-[11px] text-[#647b91] sm:text-xs">Excluding cancelled</p>
           </div>
           <div className="rounded-xl border border-[#dce6f0] bg-white p-4 sm:p-5">
             <p className="mb-1 text-xs font-medium text-[#52687c] sm:mb-1.5">Total Orders</p>
             <p className="font-mono text-xl font-bold text-[#092035] tabular-nums sm:text-2xl">
-              {stats ? stats.totalOrders : 0}
+              {stats.totalOrders}
             </p>
             <p className="mt-1 text-[11px] text-[#647b91] sm:text-xs">All time orders</p>
           </div>
           <div className="rounded-xl border border-[#dce6f0] bg-white p-4 sm:p-5">
             <p className="mb-1 text-xs font-medium text-[#52687c] sm:mb-1.5">Pending Orders</p>
             <p className="font-mono text-xl font-bold text-[#092035] tabular-nums sm:text-2xl">
-              {stats ? stats.pendingOrders : 0}
+              {stats.pendingOrders}
             </p>
             <p className="mt-1 text-[11px] text-[#647b91] sm:text-xs">Awaiting fulfillment</p>
           </div>
           <div className="rounded-xl border border-[#dce6f0] bg-white p-4 sm:p-5">
             <p className="mb-1 text-xs font-medium text-[#52687c] sm:mb-1.5">Active Shakes</p>
             <p className="font-mono text-xl font-bold text-[#092035] tabular-nums sm:text-2xl">
-              {stats ? stats.totalProducts : 0}
+              {stats.totalProducts}
             </p>
             <p
               className={`mt-1 text-[11px] sm:text-xs ${
-                stats && stats.lowStock > 0
-                  ? 'font-semibold text-[#b45309]'
-                  : 'text-[#647b91]'
+                stats.lowStock > 0 ? 'font-semibold text-[#b45309]' : 'text-[#647b91]'
               }`}
             >
-              {stats ? `${stats.lowStock} low stock (≤10)` : 'Loading inventory'}
+              {stats.lowStock} low stock (≤10)
             </p>
           </div>
         </section>
@@ -694,66 +1051,34 @@ export function AdminDashboard({
         {/* TABS */}
         <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="no-scrollbar flex max-w-full items-center gap-1 overflow-x-auto rounded-lg bg-[#e0eaf4] p-1">
-            <button
-              type="button"
-              onClick={() => setActiveTab('products')}
-              className={`cursor-pointer rounded-md px-4 py-2 text-sm font-semibold whitespace-nowrap transition-colors ${
-                activeTab === 'products'
-                  ? 'bg-white text-[#092035] shadow-sm'
-                  : 'text-[#496075] hover:text-[#092035]'
-              }`}
-            >
-              Products Inventory
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('orders')}
-              className={`cursor-pointer rounded-md px-4 py-2 text-sm font-semibold whitespace-nowrap transition-colors ${
-                activeTab === 'orders'
-                  ? 'bg-white text-[#092035] shadow-sm'
-                  : 'text-[#496075] hover:text-[#092035]'
-              }`}
-            >
-              Customer Orders
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('images')}
-              className={`cursor-pointer rounded-md px-4 py-2 text-sm font-semibold whitespace-nowrap transition-colors ${
-                activeTab === 'images'
-                  ? 'bg-white text-[#092035] shadow-sm'
-                  : 'text-[#496075] hover:text-[#092035]'
-              }`}
-            >
-              Storefront Images
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('contact')}
-              className={`cursor-pointer rounded-md px-4 py-2 text-sm font-semibold whitespace-nowrap transition-colors ${
-                activeTab === 'contact'
-                  ? 'bg-white text-[#092035] shadow-sm'
-                  : 'text-[#496075] hover:text-[#092035]'
-              }`}
-            >
-              Contact
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('content')}
-              className={`cursor-pointer rounded-md px-4 py-2 text-sm font-semibold whitespace-nowrap transition-colors ${
-                activeTab === 'content'
-                  ? 'bg-white text-[#092035] shadow-sm'
-                  : 'text-[#496075] hover:text-[#092035]'
-              }`}
-            >
-              Site Content
-            </button>
+            {(
+              [
+                ['products', 'Products Inventory'],
+                ['orders', 'Customer Orders'],
+                ['images', 'Storefront Images'],
+                ['contact', 'Contact'],
+                ['content', 'Site Content'],
+                ['admins', 'Admins'],
+              ] as const
+            ).map(([tabId, label]) => (
+              <button
+                key={tabId}
+                type="button"
+                onClick={() => setActiveTab(tabId)}
+                className={`cursor-pointer rounded-md px-3.5 py-2 text-sm font-semibold whitespace-nowrap transition-colors ${
+                  activeTab === tabId
+                    ? 'bg-white text-[#092035] shadow-sm'
+                    : 'text-[#496075] hover:text-[#092035]'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
           </div>
 
           <button
             type="button"
-            onClick={loadDashboard}
+            onClick={() => void loadDashboard()}
             disabled={dataLoading}
             className="flex h-9 shrink-0 cursor-pointer items-center justify-center gap-1.5 self-start rounded-lg border border-[#d2dfec] bg-white px-3.5 text-xs font-semibold text-[#092035] whitespace-nowrap hover:bg-[#f4f7fb] disabled:opacity-60 sm:self-auto"
           >
@@ -785,6 +1110,23 @@ export function AdminDashboard({
                 <span>Add New Shake</span>
               </button>
             </div>
+
+            {!dataLoading && products.length === 0 && (
+              <div className="flex flex-col items-center justify-between gap-3 border-b border-[#e4ecf4] bg-[#f4f8fc] px-4 py-4 sm:flex-row sm:px-5">
+                <p className="text-sm text-[#364f66]">
+                  Your cloud catalog is empty. Add your own products above, or optionally
+                  insert 6 sample shakes into your database (fully editable and removable).
+                </p>
+                <button
+                  type="button"
+                  disabled={seedingCatalog}
+                  onClick={handleSeedStarter}
+                  className="h-10 w-full shrink-0 cursor-pointer rounded-lg border border-[#092035]/20 bg-white px-4 text-xs font-semibold text-[#092035] whitespace-nowrap hover:bg-[#edf3f9] disabled:opacity-60 sm:h-9 sm:w-auto"
+                >
+                  {seedingCatalog ? 'Adding…' : 'Add 6 Sample Shakes'}
+                </button>
+              </div>
+            )}
 
             {/* Mobile card list */}
             <div className="divide-y divide-[#edf2f7] md:hidden">
@@ -1024,7 +1366,7 @@ export function AdminDashboard({
                   <div key={order.id} className="space-y-2.5 p-4">
                     <div className="flex items-baseline justify-between gap-2">
                       <span className="font-mono text-sm font-bold text-[#092035] tabular-nums">
-                        Order #{order.id}
+                        Order #{order.orderNumber}
                       </span>
                       <span className="font-mono text-xs text-[#52687c] tabular-nums">
                         {new Date(order.created_at).toLocaleDateString()}
@@ -1038,10 +1380,10 @@ export function AdminDashboard({
                       <p className="text-xs text-[#647b91]">{order.shipping_address}</p>
                     </div>
                     <div className="rounded-lg bg-[#f8fbff] px-3 py-2 text-xs leading-relaxed text-[#0c2338]">
-                      {order.items.map((item) => (
-                        <div key={item.id}>
+                      {order.items.map((item, idx) => (
+                        <div key={item.id || `${order.id}-${idx}`}>
                           <span className="font-mono tabular-nums">{item.quantity}×</span>{' '}
-                          {item.product_name}
+                          {item.productName}
                         </div>
                       ))}
                     </div>
@@ -1050,10 +1392,10 @@ export function AdminDashboard({
                         ${Number(order.total_amount).toFixed(2)}
                       </span>
                       <select
-                        aria-label={`Update status for order ${order.id}`}
+                        aria-label={`Update status for order ${order.orderNumber}`}
                         value={order.status}
                         onChange={(e) =>
-                          handleOrderStatus(order.id, e.target.value as OrderStatus)
+                          void handleOrderStatus(order, e.target.value as OrderStatus)
                         }
                         className="h-10 cursor-pointer rounded-lg border border-[#cbd9e8] bg-white px-3 text-xs font-semibold text-[#092035] focus:border-[#143656] focus:outline-none"
                       >
@@ -1094,7 +1436,7 @@ export function AdminDashboard({
                     filteredOrders.map((order) => (
                       <tr key={order.id} className="align-top hover:bg-[#f8fbff]">
                         <td className="px-5 py-3.5 font-mono font-semibold text-[#092035] tabular-nums">
-                          #{order.id}
+                          #{order.orderNumber}
                         </td>
                         <td className="px-4 py-3.5">
                           <p className="font-semibold text-[#092035]">{order.customer_name}</p>
@@ -1104,10 +1446,10 @@ export function AdminDashboard({
                           <p className="text-xs text-[#647b91]">{order.shipping_address}</p>
                         </td>
                         <td className="px-4 py-3.5 text-xs leading-relaxed text-[#0c2338]">
-                          {order.items.map((item) => (
-                            <div key={item.id}>
+                          {order.items.map((item, idx) => (
+                            <div key={item.id || `${order.id}-${idx}`}>
                               <span className="font-mono tabular-nums">{item.quantity}×</span>{' '}
-                              {item.product_name}
+                              {item.productName}
                             </div>
                           ))}
                         </td>
@@ -1119,10 +1461,10 @@ export function AdminDashboard({
                         </td>
                         <td className="px-5 py-3.5">
                           <select
-                            aria-label={`Update status for order ${order.id}`}
+                            aria-label={`Update status for order ${order.orderNumber}`}
                             value={order.status}
                             onChange={(e) =>
-                              handleOrderStatus(order.id, e.target.value as OrderStatus)
+                              void handleOrderStatus(order, e.target.value as OrderStatus)
                             }
                             className="h-9 cursor-pointer rounded-lg border border-[#cbd9e8] bg-white px-2.5 text-xs font-semibold text-[#092035] focus:border-[#143656] focus:outline-none"
                           >
@@ -1221,7 +1563,7 @@ export function AdminDashboard({
             saving={savingContent}
             dirty={contactDirty}
           />
-        ) : (
+        ) : activeTab === 'content' ? (
           /* SITE CONTENT TAB */
           <SiteContentEditor
             value={contentDraft}
@@ -1229,6 +1571,17 @@ export function AdminDashboard({
             onSave={handleSaveSiteContent}
             saving={savingContent}
             dirty={contentDirty}
+          />
+        ) : (
+          /* ADMINS TAB */
+          <AdminTeamPanel
+            admins={admins}
+            currentEmail={user.email || ''}
+            onChanged={async (msg) => {
+              setNotice(msg);
+              const nextAdmins = await listAdmins();
+              setAdmins(nextAdmins);
+            }}
           />
         )}
       </main>

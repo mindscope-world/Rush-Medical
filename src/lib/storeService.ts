@@ -1,0 +1,578 @@
+import type { User } from 'firebase/auth';
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  getDocsFromServer,
+  limit,
+  onSnapshot,
+  orderBy,
+  query,
+  serverTimestamp,
+  setDoc,
+  Timestamp,
+  updateDoc,
+  writeBatch,
+  type QueryDocumentSnapshot,
+  type Unsubscribe,
+} from 'firebase/firestore';
+import {
+  db,
+  handleFirestoreError,
+  OperationType,
+  OWNER_ADMIN_EMAIL,
+} from './firebase.ts';
+import {
+  DEFAULT_SITE_CONTENT,
+  normalizeSiteContent,
+  type SiteContent,
+} from './siteContent.ts';
+import type {
+  AdminMember,
+  Order,
+  OrderItem,
+  OrderReceipt,
+  OrderStatus,
+  Product,
+  StoreSettings,
+} from '../types.ts';
+
+export const DEFAULT_HERO_IMAGE = '/src/assets/images/hero_shake_trio_1798022971568.jpg';
+export const DEFAULT_LAB_BANNER_IMAGE = '/src/assets/images/banner_lab_quality_1798022973462.jpg';
+
+const STARTER_PRODUCTS: Array<Omit<Product, 'id' | 'created_at'>> = [
+  {
+    name: 'Double Chocolate',
+    badge: '30g Protein',
+    sub: 'Whey Isolate Recovery',
+    label: 'CHOCO',
+    cap_color: '#143d66',
+    price: 39,
+    stock: 40,
+    image_url: '/src/assets/images/shake_double_chocolate_1798022970833.jpg',
+  },
+  {
+    name: 'Vanilla Bean',
+    badge: '30g Protein',
+    sub: 'Whey Isolate Recovery',
+    label: 'VANILLA',
+    cap_color: '#143d66',
+    price: 39,
+    stock: 35,
+    image_url: '/src/assets/images/shake_vanilla_bean_1798022971106.jpg',
+  },
+  {
+    name: 'Salted Caramel',
+    badge: 'Plant Based',
+    sub: 'Organic Pea & Almond',
+    label: 'PLANT',
+    cap_color: '#2d5a43',
+    price: 42,
+    stock: 28,
+    image_url: '/src/assets/images/shake_salted_caramel_1798022971106.jpg',
+  },
+  {
+    name: 'Iced Mocha',
+    badge: 'Zero Sugar',
+    sub: 'Whey + 100mg Caffeine',
+    label: 'MOCHA',
+    cap_color: '#3b2c25',
+    price: 44,
+    stock: 22,
+    image_url: '/src/assets/images/shake_iced_mocha_1798022971279.jpg',
+  },
+  {
+    name: 'Cookies & Cream',
+    badge: 'Night Blend',
+    sub: 'Slow-Release Casein',
+    label: 'CASEIN',
+    cap_color: '#143d66',
+    price: 41,
+    stock: 18,
+    image_url: null,
+  },
+  {
+    name: 'Peanut Butter Cup',
+    badge: '42g Mass',
+    sub: 'High-Calorie Bulking',
+    label: 'PRO 42',
+    cap_color: '#5e3e1c',
+    price: 49,
+    stock: 15,
+    image_url: null,
+  },
+];
+
+function timestampToIso(value: unknown): string {
+  if (value instanceof Timestamp) {
+    return value.toDate().toISOString();
+  }
+  if (typeof value === 'string') return value;
+  return new Date().toISOString();
+}
+
+function generateSafeId(prefix: string): string {
+  const bytes = new Uint8Array(6);
+  crypto.getRandomValues(bytes);
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  return `${prefix}-${Date.now().toString(36)}-${hex}`;
+}
+
+function sanitizeImageUrlInput(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) {
+    return trimmed.slice(0, 500);
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.toString().slice(0, 500);
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+// ==================== PRODUCTS ====================
+
+function mapProductDoc(d: QueryDocumentSnapshot): Product {
+  const data = d.data();
+  return {
+    id: d.id,
+    name: String(data.name || ''),
+    badge: String(data.badge || ''),
+    sub: String(data.sub || ''),
+    label: String(data.label || ''),
+    cap_color: String(data.cap_color || '#143d66'),
+    price: Number(data.price || 0),
+    stock: Number(data.stock || 0),
+    image_url: typeof data.image_url === 'string' && data.image_url ? data.image_url : null,
+    created_at: timestampToIso(data.createdAt),
+  };
+}
+
+export async function fetchProducts(): Promise<Product[]> {
+  const path = 'products';
+  try {
+    const q = query(collection(db, path), orderBy('name', 'asc'), limit(250));
+    const snap = await getDocsFromServer(q);
+    return snap.docs.map(mapProductDoc);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export function subscribeProducts(
+  onData: (products: Product[]) => void,
+  onError?: (error: unknown) => void,
+): Unsubscribe {
+  const q = query(collection(db, 'products'), orderBy('name', 'asc'), limit(250));
+  return onSnapshot(
+    q,
+    (snap) => {
+      onData(snap.docs.map(mapProductDoc));
+    },
+    (error) => {
+      console.error('Firestore products subscription error:', error);
+      onError?.(error);
+    },
+  );
+}
+
+export async function seedStarterProducts(): Promise<void> {
+  const path = 'products';
+  try {
+    const batch = writeBatch(db);
+    for (const item of STARTER_PRODUCTS) {
+      const id = generateSafeId('prod');
+      const ref = doc(db, path, id);
+      batch.set(ref, {
+        name: item.name,
+        badge: item.badge,
+        sub: item.sub,
+        label: item.label,
+        cap_color: item.cap_color,
+        price: Number(item.price),
+        stock: Math.round(item.stock),
+        image_url: item.image_url ?? null,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function saveProduct(
+  payload: {
+    name: string;
+    badge: string;
+    sub: string;
+    label: string;
+    cap_color: string;
+    price: number;
+    stock: number;
+    image_url: string | null;
+  },
+  existingId?: string | null,
+): Promise<string> {
+  const cleanName = payload.name.trim().slice(0, 80);
+  const cleanBadge = payload.badge.trim().slice(0, 40);
+  const cleanSub = payload.sub.trim().slice(0, 80);
+  const cleanLabel = payload.label.trim().toUpperCase().slice(0, 12);
+  const cleanColor = /^#[0-9a-fA-F]{6}$/.test(payload.cap_color)
+    ? payload.cap_color
+    : '#143d66';
+  const cleanPrice = Number(Number(payload.price).toFixed(2));
+  const cleanStock = Math.max(0, Math.min(100000, Math.round(Number(payload.stock))));
+  const cleanImage = sanitizeImageUrlInput(payload.image_url);
+
+  if (!cleanName || !cleanBadge || !cleanSub || !cleanLabel) {
+    throw new Error('Fill in name, highlight, subtitle, and bottle label.');
+  }
+  if (!Number.isFinite(cleanPrice) || cleanPrice <= 0 || cleanPrice > 10000) {
+    throw new Error('Price must be between $0.01 and $10,000.');
+  }
+
+  if (existingId) {
+    const path = `products/${existingId}`;
+    try {
+      await updateDoc(doc(db, 'products', existingId), {
+        name: cleanName,
+        badge: cleanBadge,
+        sub: cleanSub,
+        label: cleanLabel,
+        cap_color: cleanColor,
+        price: cleanPrice,
+        stock: cleanStock,
+        image_url: cleanImage,
+        updatedAt: serverTimestamp(),
+      });
+      return existingId;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, path);
+    }
+  }
+
+  const newId = generateSafeId('prod');
+  const path = `products/${newId}`;
+  try {
+    await setDoc(doc(db, 'products', newId), {
+      name: cleanName,
+      badge: cleanBadge,
+      sub: cleanSub,
+      label: cleanLabel,
+      cap_color: cleanColor,
+      price: cleanPrice,
+      stock: cleanStock,
+      image_url: cleanImage,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return newId;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function removeProduct(productId: string): Promise<void> {
+  const path = `products/${productId}`;
+  try {
+    await deleteDoc(doc(db, 'products', productId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+// ==================== SETTINGS ====================
+
+export async function fetchStoreSettings(): Promise<StoreSettings> {
+  const path = 'settings/storefront';
+  try {
+    const snap = await getDoc(doc(db, 'settings', 'storefront'));
+    if (!snap.exists()) {
+      return {
+        hero_image_url: DEFAULT_HERO_IMAGE,
+        lab_banner_image_url: DEFAULT_LAB_BANNER_IMAGE,
+        content: DEFAULT_SITE_CONTENT,
+      };
+    }
+    const data = snap.data();
+    return {
+      hero_image_url:
+        typeof data.hero_image_url === 'string' && data.hero_image_url.trim()
+          ? data.hero_image_url
+          : DEFAULT_HERO_IMAGE,
+      lab_banner_image_url:
+        typeof data.lab_banner_image_url === 'string' && data.lab_banner_image_url.trim()
+          ? data.lab_banner_image_url
+          : DEFAULT_LAB_BANNER_IMAGE,
+      content: normalizeSiteContent(data.content),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+export async function saveStoreSettings(
+  next: {
+    hero_image_url?: string;
+    lab_banner_image_url?: string;
+    content?: SiteContent;
+  },
+  adminEmail: string,
+): Promise<StoreSettings> {
+  const path = 'settings/storefront';
+  const current = await fetchStoreSettings();
+  const updated: StoreSettings = {
+    hero_image_url:
+      sanitizeImageUrlInput(next.hero_image_url ?? current.hero_image_url) ||
+      DEFAULT_HERO_IMAGE,
+    lab_banner_image_url:
+      sanitizeImageUrlInput(next.lab_banner_image_url ?? current.lab_banner_image_url) ||
+      DEFAULT_LAB_BANNER_IMAGE,
+    content: normalizeSiteContent(next.content ?? current.content),
+  };
+
+  try {
+    await setDoc(doc(db, 'settings', 'storefront'), {
+      hero_image_url: updated.hero_image_url,
+      lab_banner_image_url: updated.lab_banner_image_url,
+      content: updated.content,
+      updatedBy: adminEmail.trim().toLowerCase(),
+      updatedAt: serverTimestamp(),
+    });
+    return updated;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+// ==================== ORDERS ====================
+
+export async function createCustomerOrder(input: {
+  customerName: string;
+  customerEmail: string;
+  customerPhone: string;
+  shippingAddress: string;
+  items: OrderItem[];
+}): Promise<OrderReceipt> {
+  const name = input.customerName.trim();
+  const email = input.customerEmail.trim();
+  const phone = input.customerPhone.trim();
+  const address = input.shippingAddress.trim();
+
+  if (name.length < 2 || name.length > 120) {
+    throw new Error('Please enter a valid full name.');
+  }
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 160) {
+    throw new Error('Please enter a valid email address.');
+  }
+  if (phone.length < 6 || phone.length > 40) {
+    throw new Error('Please enter a valid phone number.');
+  }
+  if (address.length < 5 || address.length > 260) {
+    throw new Error('Please enter a complete delivery address.');
+  }
+  if (input.items.length === 0 || input.items.length > 40) {
+    throw new Error('Your cart is empty.');
+  }
+
+  const cleanItems = input.items.map((item) => ({
+    productId: String(item.productId).slice(0, 128),
+    productName: String(item.productName).slice(0, 80),
+    unitPrice: Number(Number(item.unitPrice).toFixed(2)),
+    quantity: Math.max(1, Math.min(500, Math.round(Number(item.quantity)))),
+  }));
+
+  const totalAmount = Number(
+    cleanItems.reduce((sum, i) => sum + i.unitPrice * i.quantity, 0).toFixed(2),
+  );
+  if (!Number.isFinite(totalAmount) || totalAmount <= 0) {
+    throw new Error('Order total must be greater than $0.');
+  }
+
+  const orderId = generateSafeId('ord');
+  const orderNumber = `RM-${Math.floor(1000 + Math.random() * 9000)}`;
+  const path = `orders/${orderId}`;
+
+  try {
+    await setDoc(doc(db, 'orders', orderId), {
+      orderNumber,
+      customer_name: name,
+      customer_email: email,
+      customer_phone: phone,
+      shipping_address: address,
+      total_amount: totalAmount,
+      status: 'Pending',
+      items: cleanItems,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return {
+      orderId,
+      orderNumber,
+      totalAmount,
+      customerName: name,
+      shippingAddress: address,
+      items: cleanItems.map(({ productName, quantity, unitPrice }) => ({
+        productName,
+        quantity,
+        unitPrice,
+      })),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function listOrders(): Promise<Order[]> {
+  const path = 'orders';
+  try {
+    const q = query(collection(db, path), orderBy('createdAt', 'desc'), limit(200));
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => {
+      const data = d.data();
+      const rawItems = Array.isArray(data.items) ? data.items : [];
+      return {
+        id: d.id,
+        orderNumber: String(data.orderNumber || d.id.slice(0, 8).toUpperCase()),
+        customer_name: String(data.customer_name || ''),
+        customer_email: String(data.customer_email || ''),
+        customer_phone: String(data.customer_phone || ''),
+        shipping_address: String(data.shipping_address || ''),
+        total_amount: Number(data.total_amount || 0),
+        status: (data.status as OrderStatus) || 'Pending',
+        created_at: timestampToIso(data.createdAt),
+        items: rawItems.map((it: Record<string, unknown>, idx: number) => ({
+          id: `${d.id}-${idx}`,
+          productId: String(it.productId || ''),
+          productName: String(it.productName || ''),
+          unitPrice: Number(it.unitPrice || 0),
+          quantity: Number(it.quantity || 1),
+        })),
+      };
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function updateOrderStatus(
+  orderId: string,
+  status: OrderStatus,
+): Promise<void> {
+  const path = `orders/${orderId}`;
+  try {
+    await updateDoc(doc(db, 'orders', orderId), {
+      status,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+// ==================== MULTI-ADMIN TEAM ====================
+
+export function isOwnerEmail(email: string | null | undefined): boolean {
+  return Boolean(email && email.trim().toLowerCase() === OWNER_ADMIN_EMAIL);
+}
+
+export async function verifyAdminAccess(user: User): Promise<boolean> {
+  if (!user.email || !user.emailVerified) return false;
+  const emailLower = user.email.trim().toLowerCase();
+  if (emailLower === OWNER_ADMIN_EMAIL) return true;
+
+  const path = `admins/${emailLower}`;
+  try {
+    const snap = await getDoc(doc(db, 'admins', emailLower));
+    return snap.exists();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+export async function listAdmins(): Promise<AdminMember[]> {
+  const path = 'admins';
+  try {
+    const q = query(collection(db, path), limit(100));
+    const snap = await getDocs(q);
+    const items: AdminMember[] = snap.docs.map((d) => {
+      const data = d.data();
+      return {
+        email: String(data.email || d.id),
+        displayName: String(data.displayName || d.id),
+        role: data.role === 'owner' ? 'owner' : 'admin',
+        addedBy: String(data.addedBy || OWNER_ADMIN_EMAIL),
+        createdAt: timestampToIso(data.createdAt),
+      };
+    });
+
+    // Ensure the bootstrapped owner always appears at the top of the team list
+    if (!items.some((m) => m.email.toLowerCase() === OWNER_ADMIN_EMAIL)) {
+      items.unshift({
+        email: OWNER_ADMIN_EMAIL,
+        displayName: 'Store Owner',
+        role: 'owner',
+        addedBy: OWNER_ADMIN_EMAIL,
+        createdAt: new Date().toISOString(),
+      });
+    }
+
+    return items.sort((a, b) => {
+      if (a.role === 'owner' && b.role !== 'owner') return -1;
+      if (b.role === 'owner' && a.role !== 'owner') return 1;
+      return a.email.localeCompare(b.email);
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function addAdminMember(input: {
+  email: string;
+  displayName: string;
+  addedByEmail: string;
+}): Promise<void> {
+  const emailLower = input.email.trim().toLowerCase();
+  const displayName = (input.displayName.trim() || emailLower.split('@')[0]).slice(0, 80);
+  const addedBy = input.addedByEmail.trim().toLowerCase();
+
+  if (!/^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/.test(emailLower) || emailLower.length > 120) {
+    throw new Error('Enter a valid email address.');
+  }
+
+  const path = `admins/${emailLower}`;
+  try {
+    await setDoc(doc(db, 'admins', emailLower), {
+      email: emailLower,
+      displayName,
+      role: emailLower === OWNER_ADMIN_EMAIL ? 'owner' : 'admin',
+      addedBy,
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function removeAdminMember(email: string): Promise<void> {
+  const emailLower = email.trim().toLowerCase();
+  if (emailLower === OWNER_ADMIN_EMAIL) {
+    throw new Error('The store owner account cannot be removed.');
+  }
+  const path = `admins/${emailLower}`;
+  try {
+    await deleteDoc(doc(db, 'admins', emailLower));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}

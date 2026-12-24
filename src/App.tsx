@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
+import { onAuthStateChanged, type User } from 'firebase/auth';
 import { AdminDashboard } from './components/AdminDashboard.tsx';
 import { Storefront } from './components/Storefront.tsx';
+import { auth } from './lib/firebase.ts';
 
 function getCurrentRoute(): 'store' | 'admin' {
   return window.location.pathname.startsWith('/admin') ? 'admin' : 'store';
@@ -8,10 +10,16 @@ function getCurrentRoute(): 'store' | 'admin' {
 
 export default function App() {
   const [route, setRoute] = useState<'store' | 'admin'>(getCurrentRoute);
-  // Keep session token strictly in memory so navigation between / and /admin preserves it
-  // without persisting credentials to browser storage.
-  const [adminToken, setAdminToken] = useState<string | null>(null);
-  const [adminUser, setAdminUser] = useState<string | null>(null);
+  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (user) => {
+      setFirebaseUser(user);
+      setAuthReady(true);
+    });
+    return unsubscribe;
+  }, []);
 
   useEffect(() => {
     function handlePopState() {
@@ -33,16 +41,8 @@ export default function App() {
   if (route === 'admin') {
     return (
       <AdminDashboard
-        token={adminToken}
-        username={adminUser}
-        onAuthenticated={(token, username) => {
-          setAdminToken(token);
-          setAdminUser(username);
-        }}
-        onLogout={() => {
-          setAdminToken(null);
-          setAdminUser(null);
-        }}
+        user={firebaseUser}
+        authReady={authReady}
         onNavigateStore={() => navigate('store')}
       />
     );

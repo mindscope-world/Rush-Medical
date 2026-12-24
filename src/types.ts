@@ -64,12 +64,49 @@ export interface OrderReceipt {
   orderNumber: string;
   totalAmount: number;
   customerName: string;
+  customerEmail: string;
+  customerPhone: string;
   shippingAddress: string;
+  status: OrderStatus;
+  createdAt: string;
+  assignedRepId?: string;
+  assignedRepName?: string;
+  assignedRepTelegram?: string;
+  assignedRepWhatsApp?: string;
   items: Array<{
     productName: string;
     quantity: number;
     unitPrice: number;
   }>;
+}
+
+export interface PdfImageCandidate {
+  url: string;
+  title?: string;
+  sourceUrl?: string;
+}
+
+export interface PdfImageSource {
+  url: string;
+  title?: string;
+}
+
+export interface PdfImportedProduct {
+  tempId: string;
+  selected: boolean;
+  name: string;
+  badge: string;
+  sub: string;
+  label: string;
+  cap_color: string;
+  price: number;
+  stock: number;
+  image_url: string;
+  imageCandidates: PdfImageCandidate[];
+  imageCandidateIndex: number;
+  imageSources: PdfImageSource[];
+  imageStatus: 'idle' | 'loading' | 'found' | 'missing' | 'error';
+  imageError?: string;
 }
 
 export interface StoreSettings {

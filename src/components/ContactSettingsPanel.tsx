@@ -1,15 +1,25 @@
-import { Check, ExternalLink, MessageCircle, Phone, Send } from 'lucide-react';
+import {
+  Check,
+  ExternalLink,
+  MessageCircle,
+  Phone,
+  Send,
+} from 'lucide-react';
 import {
   buildTelUrl,
   buildTelegramUrl,
   buildWhatsAppUrl,
   type SiteContent,
 } from '../lib/siteContent.ts';
+import { TelegramSalesTeamPanel } from './TelegramSalesTeamPanel.tsx';
 
 interface ContactSettingsPanelProps {
   value: SiteContent;
+  adminEmail: string;
   onChange: (next: SiteContent) => void;
-  onSave: (next: SiteContent) => Promise<void>;
+  onSave: (next: SiteContent, successMessage?: string) => Promise<void>;
+  onPersist: (next: SiteContent, successMessage?: string) => Promise<void>;
+  authFetch: (url: string, options?: RequestInit) => Promise<unknown>;
   saving: boolean;
   dirty: boolean;
 }
@@ -19,13 +29,20 @@ const INPUT_CLASS =
 
 export function ContactSettingsPanel({
   value,
+  adminEmail,
   onChange,
   onSave,
+  onPersist,
+  authFetch,
   saving,
   dirty,
 }: ContactSettingsPanelProps) {
   const effectiveWhatsApp = value.whatsapp_number || '';
   const effectiveTelegram = value.telegram_contact || '';
+  const reps = value.telegram_sales_reps || [];
+  const connectedActiveCount = reps.filter(
+    (r) => r.active && r.telegram_connected && Boolean(r.chat_id.trim()),
+  ).length;
 
   const telUrl = buildTelUrl(value.contact_phone);
   const waUrl = buildWhatsAppUrl(
@@ -50,9 +67,9 @@ export function ContactSettingsPanel({
               Customer Contact &amp; Messaging
             </h2>
             <p className="mt-0.5 text-xs leading-relaxed text-[#52687c]">
-              Set the mobile number customers can call or message on WhatsApp and Telegram
-              when they want to buy. Leave a field blank to hide that button on the
-              storefront.
+              Set your default store phone, WhatsApp, and Telegram contact. Use the Sales
+              Team section below to add multiple salespeople with their own dynamic Telegram
+              Chat IDs.
             </p>
           </div>
 
@@ -94,7 +111,7 @@ export function ContactSettingsPanel({
                   htmlFor="whatsapp-number"
                   className="text-sm font-semibold text-[#092035]"
                 >
-                  WhatsApp Number
+                  Default WhatsApp Number
                 </label>
               </div>
               {value.contact_phone.trim() &&
@@ -118,8 +135,7 @@ export function ContactSettingsPanel({
               className={INPUT_CLASS}
             />
             <p className="mt-1.5 text-[11.5px] text-[#647b91]">
-              Opens a pre-filled WhatsApp chat with the customer&apos;s cart items or order
-              number.
+              Used when no salesperson-specific WhatsApp number is selected.
             </p>
             {value.whatsapp_number.trim() && !waUrl && (
               <p className="mt-1.5 text-xs font-medium text-[#b45309]">
@@ -137,7 +153,7 @@ export function ContactSettingsPanel({
                   htmlFor="telegram-contact"
                   className="text-sm font-semibold text-[#092035]"
                 >
-                  Telegram Number or Username
+                  Default Telegram Number or Username
                 </label>
               </div>
               {value.contact_phone.trim() &&
@@ -161,9 +177,7 @@ export function ContactSettingsPanel({
               className={INPUT_CLASS}
             />
             <p className="mt-1.5 text-[11.5px] text-[#647b91]">
-              Accepts a mobile number with country code (for example{' '}
-              <span className="font-mono">+15551234567</span>) or a public Telegram username
-              (for example <span className="font-mono">@rushmoda</span>).
+              Used as fallback when no salesperson-specific Telegram contact is selected.
             </p>
             {value.telegram_contact.trim() && !tgUrl && (
               <p className="mt-1.5 text-xs font-medium text-[#b45309]">
@@ -178,8 +192,7 @@ export function ContactSettingsPanel({
         <aside className="flex flex-col rounded-xl border border-[#dce6f0] bg-white p-4 sm:p-6 lg:col-span-4">
           <h3 className="mb-1 text-sm font-bold text-[#092035]">Live Link Preview</h3>
           <p className="mb-4 text-xs text-[#52687c]">
-            These buttons appear in the cart drawer, order confirmation, footer, and
-            floating quick-contact bar.
+            These default buttons appear in the footer and floating quick-contact bar.
           </p>
 
           <div className="space-y-2.5">
@@ -239,20 +252,36 @@ export function ContactSettingsPanel({
             )}
           </div>
 
-          <p className="mt-4 text-[11.5px] leading-relaxed text-[#647b91]">
-            Tip: For Telegram, customers can always message a public username even if your
-            account hides your phone number from strangers in Privacy settings.
-          </p>
+          <div className="mt-5 rounded-lg border border-[#e4ecf4] bg-[#f8fbff] p-3 text-[11.5px] leading-relaxed text-[#52687c]">
+            <p className="mb-1 font-semibold text-[#092035]">
+              Connected Sales Team: {connectedActiveCount}
+            </p>
+            <p>
+              Use invite links below to automatically capture each salesperson&apos;s
+              Telegram Chat ID when they click Start on your bot.
+            </p>
+          </div>
         </aside>
       </div>
+
+      {/* Automated Telegram Sales Team Onboarding */}
+      <TelegramSalesTeamPanel
+        value={value}
+        adminEmail={adminEmail}
+        onChange={onChange}
+        onPersist={onPersist}
+        authFetch={authFetch}
+      />
 
       {/* Save bar */}
       <div className="flex flex-col gap-3 rounded-xl border border-[#dce6f0] bg-white p-4 sm:flex-row sm:items-center sm:justify-between sm:px-5 sm:py-3.5">
         <div className="text-xs font-medium">
           {dirty ? (
-            <span className="text-[#b45309]">Unsaved contact changes</span>
+            <span className="text-[#b45309]">Unsaved contact &amp; sales team changes</span>
           ) : (
-            <span className="text-[#52687c]">Contact details are up to date</span>
+            <span className="text-[#52687c]">
+              Contact details and sales team are up to date
+            </span>
           )}
         </div>
         <button
@@ -261,9 +290,10 @@ export function ContactSettingsPanel({
           onClick={() => onSave(value)}
           className="h-11 w-full cursor-pointer rounded-lg bg-[#092035] px-6 text-sm font-semibold text-white hover:bg-[#143656] disabled:opacity-65 sm:h-10 sm:w-auto"
         >
-          {saving ? 'Saving…' : 'Save Contact Numbers'}
+          {saving ? 'Saving…' : 'Save Contact Settings'}
         </button>
       </div>
     </section>
   );
 }
+

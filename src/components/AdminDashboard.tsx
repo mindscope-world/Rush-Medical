@@ -12,6 +12,8 @@ import {
 import {
   ArrowLeft,
   Camera,
+  Copy,
+  FileUp,
   LogOut,
   Mail,
   MailCheck,
@@ -21,6 +23,7 @@ import {
   Plus,
   RefreshCw,
   Search,
+  Send,
   ShieldAlert,
   Trash2,
   X,
@@ -36,12 +39,15 @@ import type {
 import { BottleVisual } from './BottleVisual.tsx';
 import { ContactSettingsPanel } from './ContactSettingsPanel.tsx';
 import { ImagePicker } from './ImagePicker.tsx';
+import { PdfImportModal } from './PdfImportModal.tsx';
 import { SiteContentEditor } from './SiteContentEditor.tsx';
 import { AdminTeamPanel } from './AdminTeamPanel.tsx';
 import { auth, googleProvider, OWNER_ADMIN_EMAIL } from '../lib/firebase.ts';
 import {
+  buildTelegramUrl,
   buildTelUrl,
   DEFAULT_SITE_CONTENT,
+  formatOrderSummaryMessage,
   normalizeSiteContent,
   type SiteContent,
 } from '../lib/siteContent.ts';
@@ -216,9 +222,12 @@ export function AdminDashboard({
 
   // Product modal
   const [modalOpen, setModalOpen] = useState(false);
+  const [pdfModalOpen, setPdfModalOpen] = useState(false);
   const [productForm, setProductForm] = useState<ProductFormState>(EMPTY_FORM);
   const [productError, setProductError] = useState<string | null>(null);
   const [savingProduct, setSavingProduct] = useState(false);
+  const [forwardingOrderId, setForwardingOrderId] = useState<string | null>(null);
+  const [orderRepChoices, setOrderRepChoices] = useState<Record<string, string>>({});
 
   // Delete confirmation modal
   const [deleteTarget, setDeleteTarget] = useState<Product | null>(null);
@@ -563,6 +572,72 @@ export function AdminDashboard({
     }
   }
 
+  function buildOrderMessage(order: Order): string {
+    return formatOrderSummaryMessage(
+      {
+        orderNumber: order.orderNumber,
+        status: order.status,
+        createdAt: order.created_at,
+        customerName: order.customer_name,
+        customerEmail: order.customer_email,
+        customerPhone: order.customer_phone,
+        shippingAddress: order.shipping_address,
+        totalAmount: order.total_amount,
+        items: order.items.map((it) => ({
+          productName: it.productName,
+          quantity: it.quantity,
+          unitPrice: it.unitPrice,
+        })),
+      },
+      savedContent.site_name,
+    );
+  }
+
+  async function handleCopyOrder(order: Order) {
+    try {
+      await navigator.clipboard.writeText(buildOrderMessage(order));
+      setNotice(`Copied Order #${order.orderNumber} summary.`);
+    } catch {
+      setDataError('Could not copy to clipboard in this browser.');
+    }
+  }
+
+  async function handleForwardOrderToRep(order: Order, salesRepId: string) {
+    if (!salesRepId) return;
+    setForwardingOrderId(order.id);
+    setDataError(null);
+    try {
+      const res = (await mediaFetch('/api/admin/orders/forward-telegram', {
+        method: 'POST',
+        body: JSON.stringify({
+          siteName: savedContent.site_name,
+          orderId: order.id,
+          orderNumber: order.orderNumber,
+          status: order.status,
+          createdAt: order.created_at,
+          customerName: order.customer_name,
+          customerEmail: order.customer_email,
+          customerPhone: order.customer_phone,
+          shippingAddress: order.shipping_address,
+          totalAmount: order.total_amount,
+          salesRepId,
+          items: order.items.map((it) => ({
+            productName: it.productName,
+            quantity: it.quantity,
+            unitPrice: it.unitPrice,
+          })),
+        }),
+      })) as { recipient?: string };
+      setNotice(
+        `Sent Order #${order.orderNumber} to ${res.recipient || 'Telegram sales rep'}.`,
+      );
+    } catch (err) {
+      setDataError(formatReadableError(err, 'Unable to forward order to Telegram.'));
+    } finally {
+      setForwardingOrderId(null);
+    }
+  }
+
   async function handleUploadImage(dataUrl: string): Promise<string> {
     const res = (await mediaFetch('/api/admin/uploads', {
       method: 'POST',
@@ -604,8 +679,13 @@ export function AdminDashboard({
     }
   }
 
-  async function handleSaveSiteContent(nextContent: SiteContent) {
-    if (!user?.email) return;
+  async function handlePersistSiteContent(
+    nextContent: SiteContent,
+    customNotice?: string,
+  ) {
+    if (!user?.email) {
+      throw new Error('Please sign in first.');
+    }
     setSavingContent(true);
     setDataError(null);
     try {
@@ -614,12 +694,25 @@ export function AdminDashboard({
       setSavedContent(normalized);
       setContentDraft(normalized);
       setNotice(
-        activeTab === 'contact' ? 'Contact numbers saved.' : 'Website content saved.',
+        customNotice ||
+          (activeTab === 'contact' ? 'Contact numbers saved.' : 'Website content saved.'),
       );
     } catch (err) {
       setDataError(formatReadableError(err, 'Unable to save website content.'));
+      throw err;
     } finally {
       setSavingContent(false);
+    }
+  }
+
+  async function handleSaveSiteContent(
+    nextContent: SiteContent,
+    customNotice?: string,
+  ) {
+    try {
+      await handlePersistSiteContent(nextContent, customNotice);
+    } catch {
+      // Error already surfaced via setDataError
     }
   }
 
@@ -629,7 +722,18 @@ export function AdminDashboard({
   const contactDirty =
     contentDraft.contact_phone !== savedContent.contact_phone ||
     contentDraft.whatsapp_number !== savedContent.whatsapp_number ||
-    contentDraft.telegram_contact !== savedContent.telegram_contact;
+    contentDraft.telegram_contact !== savedContent.telegram_contact ||
+    contentDraft.telegram_routing_mode !== savedContent.telegram_routing_mode ||
+    JSON.stringify(contentDraft.telegram_sales_reps) !==
+      JSON.stringify(savedContent.telegram_sales_reps);
+
+  const activeSalesReps = useMemo(
+    () =>
+      (savedContent.telegram_sales_reps || []).filter(
+        (r) => r.active && r.telegram_connected && Boolean(r.chat_id.trim()),
+      ),
+    [savedContent.telegram_sales_reps],
+  );
 
   const filteredProducts = useMemo(() => {
     const q = productQuery.trim().toLowerCase();
@@ -1145,14 +1249,24 @@ export function AdminDashboard({
                   className="h-10 w-full rounded-lg border border-[#cbd9e8] bg-[#f8fbff] pr-3 pl-9 text-base text-[#092035] focus:border-[#143656] focus:bg-white focus:outline-none sm:h-9 sm:text-sm"
                 />
               </div>
-              <button
-                type="button"
-                onClick={openAddModal}
-                className="flex h-10 w-full shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-[#092035] px-4 text-sm font-semibold text-white whitespace-nowrap hover:bg-[#143656] sm:h-9 sm:w-auto"
-              >
-                <Plus className="h-4 w-4" />
-                <span>Add New Product</span>
-              </button>
+              <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center">
+                <button
+                  type="button"
+                  onClick={() => setPdfModalOpen(true)}
+                  className="flex h-10 w-full shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-[#092035]/20 bg-white px-4 text-sm font-semibold text-[#092035] whitespace-nowrap hover:bg-[#edf3f9] sm:h-9 sm:w-auto"
+                >
+                  <FileUp className="h-4 w-4" />
+                  <span>Import PDF</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={openAddModal}
+                  className="flex h-10 w-full shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-[#092035] px-4 text-sm font-semibold text-white whitespace-nowrap hover:bg-[#143656] sm:h-9 sm:w-auto"
+                >
+                  <Plus className="h-4 w-4" />
+                  <span>Add New Product</span>
+                </button>
+              </div>
             </div>
 
             {!dataLoading && products.length === 0 && (
@@ -1505,24 +1619,90 @@ export function AdminDashboard({
                           </div>
                         ))}
                       </div>
-                      <div className="flex items-center justify-between gap-3 pt-1">
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                         <span className="font-mono text-sm font-bold text-[#092035] tabular-nums">
                           Total: ${Number(order.total_amount).toFixed(2)}
                         </span>
-                        <select
-                          aria-label={`Update status for order ${order.orderNumber}`}
-                          value={order.status}
-                          onChange={(e) =>
-                            void handleOrderStatus(order, e.target.value as OrderStatus)
-                          }
-                          className="h-10 cursor-pointer rounded-lg border border-[#cbd9e8] bg-white px-3 text-xs font-semibold text-[#092035] focus:border-[#143656] focus:outline-none"
-                        >
-                          {ORDER_STATUSES.map((st) => (
-                            <option key={st} value={st}>
-                              {st}
-                            </option>
-                          ))}
-                        </select>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => void handleCopyOrder(order)}
+                            aria-label={`Copy summary for order ${order.orderNumber}`}
+                            className="flex h-10 cursor-pointer items-center gap-1 rounded-lg border border-[#cbd9e8] bg-white px-2.5 text-xs font-semibold text-[#092035] hover:bg-[#edf3f9]"
+                          >
+                            <Copy className="h-3.5 w-3.5" />
+                            <span>Copy</span>
+                          </button>
+                          {activeSalesReps.length > 0 ? (
+                            <div className="flex items-center gap-1">
+                              <select
+                                aria-label={`Assign Telegram sales rep for order ${order.orderNumber}`}
+                                value={orderRepChoices[order.id] || activeSalesReps[0].id}
+                                onChange={(e) =>
+                                  setOrderRepChoices((prev) => ({
+                                    ...prev,
+                                    [order.id]: e.target.value,
+                                  }))
+                                }
+                                className="h-10 max-w-[130px] cursor-pointer rounded-lg border border-[#cbd9e8] bg-white px-2 text-xs font-medium text-[#092035] focus:border-[#143656] focus:outline-none"
+                              >
+                                {activeSalesReps.map((rep) => (
+                                  <option key={rep.id} value={rep.id}>
+                                    {rep.name || rep.chat_id}
+                                  </option>
+                                ))}
+                              </select>
+                              <button
+                                type="button"
+                                disabled={forwardingOrderId === order.id}
+                                onClick={() =>
+                                  void handleForwardOrderToRep(
+                                    order,
+                                    orderRepChoices[order.id] || activeSalesReps[0].id,
+                                  )
+                                }
+                                aria-label={`Send order ${order.orderNumber} to selected Telegram rep`}
+                                className="flex h-10 cursor-pointer items-center gap-1 rounded-lg bg-[#0284c7] px-2.5 text-xs font-semibold text-white hover:bg-[#0369a1] disabled:opacity-60"
+                              >
+                                <Send className="h-3.5 w-3.5" />
+                                <span>{forwardingOrderId === order.id ? 'Sending…' : 'Send'}</span>
+                              </button>
+                            </div>
+                          ) : (
+                            (() => {
+                              const tgUrl = buildTelegramUrl(
+                                savedContent.telegram_contact,
+                                buildOrderMessage(order),
+                              );
+                              return tgUrl ? (
+                                <a
+                                  href={tgUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  aria-label={`Send order ${order.orderNumber} to Telegram`}
+                                  className="flex h-10 items-center gap-1 rounded-lg bg-[#0284c7] px-2.5 text-xs font-semibold text-white hover:bg-[#0369a1]"
+                                >
+                                  <Send className="h-3.5 w-3.5" />
+                                  <span>Telegram</span>
+                                </a>
+                              ) : null;
+                            })()
+                          )}
+                          <select
+                            aria-label={`Update status for order ${order.orderNumber}`}
+                            value={order.status}
+                            onChange={(e) =>
+                              void handleOrderStatus(order, e.target.value as OrderStatus)
+                            }
+                            className="h-10 cursor-pointer rounded-lg border border-[#cbd9e8] bg-white px-3 text-xs font-semibold text-[#092035] focus:border-[#143656] focus:outline-none"
+                          >
+                            {ORDER_STATUSES.map((st) => (
+                              <option key={st} value={st}>
+                                {st}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
                       </div>
                     </div>
                   );
@@ -1639,20 +1819,86 @@ export function AdminDashboard({
                             })}
                           </td>
                           <td className="px-5 py-3.5">
-                            <select
-                              aria-label={`Update status for order ${order.orderNumber}`}
-                              value={order.status}
-                              onChange={(e) =>
-                                void handleOrderStatus(order, e.target.value as OrderStatus)
-                              }
-                              className="h-9 cursor-pointer rounded-lg border border-[#cbd9e8] bg-white px-2.5 text-xs font-semibold text-[#092035] focus:border-[#143656] focus:outline-none"
-                            >
-                              {ORDER_STATUSES.map((st) => (
-                                <option key={st} value={st}>
-                                  {st}
-                                </option>
-                              ))}
-                            </select>
+                            <div className="flex items-center gap-1.5">
+                              <select
+                                aria-label={`Update status for order ${order.orderNumber}`}
+                                value={order.status}
+                                onChange={(e) =>
+                                  void handleOrderStatus(order, e.target.value as OrderStatus)
+                                }
+                                className="h-9 cursor-pointer rounded-lg border border-[#cbd9e8] bg-white px-2.5 text-xs font-semibold text-[#092035] focus:border-[#143656] focus:outline-none"
+                              >
+                                {ORDER_STATUSES.map((st) => (
+                                  <option key={st} value={st}>
+                                    {st}
+                                  </option>
+                                ))}
+                              </select>
+                              <button
+                                type="button"
+                                onClick={() => void handleCopyOrder(order)}
+                                title="Copy exact order summary"
+                                aria-label={`Copy summary for order ${order.orderNumber}`}
+                                className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-[#cbd9e8] bg-white text-[#3b5268] hover:bg-[#edf3f9] hover:text-[#092035]"
+                              >
+                                <Copy className="h-3.5 w-3.5" />
+                              </button>
+                              {activeSalesReps.length > 0 ? (
+                                <>
+                                  <select
+                                    aria-label={`Select Telegram rep for order ${order.orderNumber}`}
+                                    value={orderRepChoices[order.id] || activeSalesReps[0].id}
+                                    onChange={(e) =>
+                                      setOrderRepChoices((prev) => ({
+                                        ...prev,
+                                        [order.id]: e.target.value,
+                                      }))
+                                    }
+                                    className="h-9 max-w-[115px] cursor-pointer rounded-lg border border-[#cbd9e8] bg-white px-2 text-xs font-medium text-[#092035] focus:border-[#143656] focus:outline-none"
+                                  >
+                                    {activeSalesReps.map((rep) => (
+                                      <option key={rep.id} value={rep.id}>
+                                        {rep.name || rep.chat_id}
+                                      </option>
+                                    ))}
+                                  </select>
+                                  <button
+                                    type="button"
+                                    disabled={forwardingOrderId === order.id}
+                                    onClick={() =>
+                                      void handleForwardOrderToRep(
+                                        order,
+                                        orderRepChoices[order.id] || activeSalesReps[0].id,
+                                      )
+                                    }
+                                    title="Send exact order summary to selected rep on Telegram"
+                                    aria-label={`Send order ${order.orderNumber} to selected Telegram rep`}
+                                    className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg bg-[#0284c7] text-white hover:bg-[#0369a1] disabled:opacity-60"
+                                  >
+                                    <Send className="h-3.5 w-3.5" />
+                                  </button>
+                                </>
+                              ) : (
+                                (() => {
+                                  const tgUrl = buildTelegramUrl(
+                                    savedContent.telegram_contact,
+                                    buildOrderMessage(order),
+                                  );
+                                  return tgUrl ? (
+                                    <a
+                                      href={tgUrl}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      title="Send exact order summary on Telegram"
+                                      aria-label={`Send order ${order.orderNumber} to Telegram`}
+                                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#0284c7] text-white hover:bg-[#0369a1]"
+                                    >
+                                      <Send className="h-3.5 w-3.5" />
+                                    </a>
+                                  ) : null;
+                                })()
+                              )}
+                            </div>
                           </td>
                         </tr>
                       );
@@ -1738,8 +1984,11 @@ export function AdminDashboard({
           /* CONTACT NUMBERS TAB */
           <ContactSettingsPanel
             value={contentDraft}
+            adminEmail={user.email || ''}
             onChange={setContentDraft}
             onSave={handleSaveSiteContent}
+            onPersist={handlePersistSiteContent}
+            authFetch={mediaFetch}
             saving={savingContent}
             dirty={contactDirty}
           />
@@ -1999,6 +2248,17 @@ export function AdminDashboard({
           </div>
         </div>
       )}
+      <PdfImportModal
+        open={pdfModalOpen}
+        onClose={() => setPdfModalOpen(false)}
+        authFetch={mediaFetch}
+        onImported={(count) => {
+          setPdfModalOpen(false);
+          setNotice(
+            `Imported ${count} ${count === 1 ? 'product' : 'products'} to your cloud catalog.`,
+          );
+        }}
+      />
     </div>
   );
 }

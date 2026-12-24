@@ -9,6 +9,25 @@ export interface FaqItem {
   a: string;
 }
 
+export type TelegramRoutingMode = 'customer_choice' | 'round_robin' | 'broadcast';
+export type TelegramConnectionStatus = 'connected' | 'pending' | 'disconnected';
+
+export interface TelegramSalesRep {
+  id: string;
+  name: string;
+  email: string;
+  phone: string;
+  chat_id: string;
+  telegram_contact: string;
+  whatsapp_number: string;
+  active: boolean;
+  telegram_connected: boolean;
+  connection_status: TelegramConnectionStatus;
+  connected_at: string;
+  invite_expires_at: string;
+  invite_token_hash: string;
+}
+
 export interface SiteContent {
   site_name: string;
   free_shipping_threshold: number;
@@ -39,6 +58,8 @@ export interface SiteContent {
   contact_phone: string;
   whatsapp_number: string;
   telegram_contact: string;
+  telegram_routing_mode: TelegramRoutingMode;
+  telegram_sales_reps: TelegramSalesRep[];
 }
 
 export const DEFAULT_SITE_CONTENT: SiteContent = {
@@ -118,6 +139,8 @@ export const DEFAULT_SITE_CONTENT: SiteContent = {
   contact_phone: '',
   whatsapp_number: '',
   telegram_contact: '',
+  telegram_routing_mode: 'customer_choice',
+  telegram_sales_reps: [],
 };
 
 function cleanString(raw: unknown, fallback: string, maxLen: number): string {
@@ -148,6 +171,16 @@ function cleanTelegramField(raw: unknown): string {
     return handle.startsWith('+') ? handle : `@${handle}`;
   }
   return trimmed.replace(/[^\w+\s@()-]/g, '').trim().slice(0, 40);
+}
+
+function cleanChatIdField(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  return raw.replace(/[^\w@-]/g, '').trim().slice(0, 40);
+}
+
+export function isValidTelegramChatId(raw: string): boolean {
+  const trimmed = raw.trim();
+  return /^-?\d{5,20}$/.test(trimmed) || /^@[a-zA-Z][a-zA-Z0-9_]{3,31}$/.test(trimmed);
 }
 
 export function extractPhoneDigits(raw: string): string {
@@ -194,6 +227,109 @@ export function buildTelegramUrl(raw: string, message?: string): string | null {
   }
 
   return null;
+}
+
+export interface OrderSummaryInput {
+  orderNumber: string;
+  status: string;
+  createdAt: string;
+  customerName: string;
+  customerEmail: string;
+  customerPhone: string;
+  shippingAddress: string;
+  totalAmount: number;
+  assignedRepName?: string;
+  items: Array<{
+    productName: string;
+    quantity: number;
+    unitPrice: number;
+  }>;
+}
+
+export function formatOrderTimestamp(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  return date.toLocaleString([], {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  });
+}
+
+/**
+ * Formats an order identically for Storefront receipts, Telegram, WhatsApp,
+ * clipboard copy, and Admin dashboard forwarding so every channel matches.
+ */
+export function formatOrderSummaryMessage(
+  order: OrderSummaryInput,
+  siteName = 'RushModa',
+): string {
+  const itemLines = order.items.map((item) => {
+    const unit = Number(item.unitPrice || 0);
+    const lineTotal = unit * Number(item.quantity || 0);
+    return `- ${item.quantity}x ${item.productName} ($${unit.toFixed(2)}) = $${lineTotal.toFixed(2)}`;
+  });
+
+  const headerLines = [
+    `${siteName} — Order #${order.orderNumber}`,
+    `Status: ${order.status}`,
+    `Placed: ${formatOrderTimestamp(order.createdAt)}`,
+  ];
+  if (order.assignedRepName?.trim()) {
+    headerLines.push(`Sales Rep: ${order.assignedRepName.trim()}`);
+  }
+
+  return [
+    ...headerLines,
+    '',
+    'Customer Details:',
+    `Name: ${order.customerName}`,
+    `Email: ${order.customerEmail}`,
+    `Phone: ${order.customerPhone}`,
+    `Address: ${order.shippingAddress}`,
+    '',
+    'Ordered Items:',
+    ...itemLines,
+    '',
+    `Total: $${Number(order.totalAmount || 0).toFixed(2)}`,
+  ].join('\n');
+}
+
+export function formatDraftCartMessage(
+  input: {
+    siteName: string;
+    items: Array<{ name: string; price: number; qty: number }>;
+    subtotal: number;
+    customerName?: string;
+    customerEmail?: string;
+    customerPhone?: string;
+    shippingAddress?: string;
+  },
+): string {
+  const lines: string[] = [
+    `Hi ${input.siteName}, I'd like to place this order:`,
+    '',
+    'Ordered Items:',
+    ...input.items.map(
+      (i) =>
+        `- ${i.qty}x ${i.name} ($${Number(i.price).toFixed(2)}) = $${(
+          i.qty * Number(i.price)
+        ).toFixed(2)}`,
+    ),
+    '',
+    `Total: $${Number(input.subtotal).toFixed(2)}`,
+  ];
+
+  const details: string[] = [];
+  if (input.customerName?.trim()) details.push(`Name: ${input.customerName.trim()}`);
+  if (input.customerEmail?.trim()) details.push(`Email: ${input.customerEmail.trim()}`);
+  if (input.customerPhone?.trim()) details.push(`Phone: ${input.customerPhone.trim()}`);
+  if (input.shippingAddress?.trim()) details.push(`Address: ${input.shippingAddress.trim()}`);
+
+  if (details.length > 0) {
+    lines.push('', 'Customer Details:', ...details);
+  }
+
+  return lines.join('\n');
 }
 
 export function normalizeSiteContent(raw: unknown): SiteContent {
@@ -313,5 +449,72 @@ export function normalizeSiteContent(raw: unknown): SiteContent {
     contact_phone: cleanPhoneField(input.contact_phone),
     whatsapp_number: cleanPhoneField(input.whatsapp_number),
     telegram_contact: cleanTelegramField(input.telegram_contact),
+    telegram_routing_mode:
+      input.telegram_routing_mode === 'round_robin' ||
+      input.telegram_routing_mode === 'broadcast'
+        ? input.telegram_routing_mode
+        : 'customer_choice',
+    telegram_sales_reps: Array.isArray(input.telegram_sales_reps)
+      ? input.telegram_sales_reps
+          .slice(0, 25)
+          .map((item, idx) => {
+            const obj =
+              item && typeof item === 'object' ? (item as Record<string, unknown>) : {};
+            const rawId = typeof obj.id === 'string' ? obj.id.trim() : '';
+            const id = /^[a-zA-Z0-9_-]{2,48}$/.test(rawId)
+              ? rawId
+              : `rep-${idx + 1}`;
+            const name =
+              typeof obj.name === 'string' ? obj.name.trim().slice(0, 60) : '';
+            const email =
+              typeof obj.email === 'string' ? obj.email.trim().slice(0, 120) : '';
+            const phone = cleanPhoneField(obj.phone);
+            const chatId = cleanChatIdField(obj.chat_id);
+            const hasValidChat = isValidTelegramChatId(chatId);
+            const rawHash =
+              typeof obj.invite_token_hash === 'string'
+                ? obj.invite_token_hash.trim().toLowerCase()
+                : '';
+            const inviteTokenHash = /^[a-f0-9]{64}$/.test(rawHash) ? rawHash : '';
+            const inviteExpiresAt =
+              typeof obj.invite_expires_at === 'string'
+                ? obj.invite_expires_at.trim().slice(0, 64)
+                : '';
+            const connectedAt =
+              typeof obj.connected_at === 'string'
+                ? obj.connected_at.trim().slice(0, 64)
+                : '';
+            const telegramConnected = hasValidChat && obj.telegram_connected !== false;
+            const rawStatus = obj.connection_status;
+            const connectionStatus: TelegramConnectionStatus = telegramConnected
+              ? 'connected'
+              : rawStatus === 'pending' || (!telegramConnected && Boolean(inviteTokenHash))
+                ? 'pending'
+                : 'disconnected';
+
+            return {
+              id,
+              name,
+              email,
+              phone,
+              chat_id: chatId,
+              telegram_contact: cleanTelegramField(obj.telegram_contact),
+              whatsapp_number: cleanPhoneField(obj.whatsapp_number),
+              active: obj.active !== false,
+              telegram_connected: telegramConnected,
+              connection_status: connectionStatus,
+              connected_at: telegramConnected ? connectedAt : '',
+              invite_expires_at: connectionStatus === 'pending' ? inviteExpiresAt : '',
+              invite_token_hash: connectionStatus === 'pending' ? inviteTokenHash : '',
+            };
+          })
+          .filter(
+            (rep) =>
+              rep.name.length > 0 ||
+              rep.chat_id.length > 0 ||
+              rep.telegram_contact.length > 0 ||
+              rep.invite_token_hash.length > 0,
+          )
+      : [],
   };
 }

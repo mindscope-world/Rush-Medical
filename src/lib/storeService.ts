@@ -210,6 +210,79 @@ export async function seedStarterProducts(): Promise<void> {
   }
 }
 
+export async function bulkImportProducts(
+  items: Array<{
+    name: string;
+    badge: string;
+    sub: string;
+    label: string;
+    cap_color: string;
+    price: number;
+    stock: number;
+    image_url: string | null;
+  }>,
+): Promise<number> {
+  if (items.length === 0) return 0;
+  const path = 'products';
+  const prepared = items.map((payload) => {
+    const cleanName = payload.name.trim().slice(0, 80);
+    const cleanBadge = (payload.badge.trim() || 'Featured').slice(0, 40);
+    const cleanSub = (payload.sub.trim() || 'Catalog Item').slice(0, 80);
+    const cleanLabel = (payload.label.trim().toUpperCase() || cleanName.toUpperCase()).slice(
+      0,
+      12,
+    );
+    const cleanColor = /^#[0-9a-fA-F]{6}$/.test(payload.cap_color)
+      ? payload.cap_color
+      : '#143d66';
+    const rawPrice = Number(payload.price);
+    const cleanPrice = Number.isFinite(rawPrice) && rawPrice > 0 && rawPrice <= 10000
+      ? Number(rawPrice.toFixed(2))
+      : 0;
+    const rawStock = Number(payload.stock);
+    const cleanStock = Number.isFinite(rawStock)
+      ? Math.max(0, Math.min(100000, Math.round(rawStock)))
+      : 25;
+    const cleanImage = sanitizeImageUrlInput(payload.image_url);
+
+    if (!cleanName || cleanPrice <= 0) {
+      throw new Error(`Invalid product entry "${cleanName || 'Untitled'}": price must be between $0.01 and $10,000.`);
+    }
+
+    return {
+      name: cleanName,
+      badge: cleanBadge,
+      sub: cleanSub,
+      label: cleanLabel,
+      cap_color: cleanColor,
+      price: cleanPrice,
+      stock: cleanStock,
+      image_url: cleanImage,
+    };
+  });
+
+  try {
+    const CHUNK_SIZE = 400;
+    for (let i = 0; i < prepared.length; i += CHUNK_SIZE) {
+      const batch = writeBatch(db);
+      const slice = prepared.slice(i, i + CHUNK_SIZE);
+      for (const item of slice) {
+        const id = generateSafeId('prod');
+        const ref = doc(db, path, id);
+        batch.set(ref, {
+          ...item,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
+    }
+    return prepared.length;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
 export async function saveProduct(
   payload: {
     name: string;
@@ -419,12 +492,17 @@ export async function createCustomerOrder(input: {
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
+    const createdAtIso = new Date().toISOString();
     return {
       orderId,
       orderNumber,
       totalAmount,
       customerName: name,
+      customerEmail: email,
+      customerPhone: phone,
       shippingAddress: address,
+      status: 'Pending',
+      createdAt: createdAtIso,
       items: cleanItems.map(({ productName, quantity, unitPrice }) => ({
         productName,
         quantity,
@@ -594,6 +672,99 @@ export async function removeAdminMember(email: string): Promise<void> {
   const path = `admins/${emailLower}`;
   try {
     await deleteDoc(doc(db, 'admins', emailLower));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+// ==================== TELEGRAM ONBOARDING INVITES ====================
+
+export interface TelegramInviteRecord {
+  tokenHash: string;
+  salespersonId: string;
+  salespersonName: string;
+  expiresAt: string;
+  usedAt: string | null;
+  claimedChatId: string | null;
+  claimedUsername: string | null;
+  createdAt: string;
+  createdBy: string;
+}
+
+export async function createTelegramInviteDoc(input: {
+  tokenHash: string;
+  salespersonId: string;
+  salespersonName: string;
+  expiresAtIso: string;
+  createdByEmail: string;
+}): Promise<void> {
+  const path = `telegram_invites/${input.tokenHash}`;
+  const expiresDate = new Date(input.expiresAtIso);
+  try {
+    await setDoc(doc(db, 'telegram_invites', input.tokenHash), {
+      tokenHash: input.tokenHash,
+      salespersonId: input.salespersonId.slice(0, 48),
+      salespersonName: (input.salespersonName.trim() || 'Sales Rep').slice(0, 60),
+      expiresAt: Timestamp.fromDate(expiresDate),
+      usedAt: null,
+      claimedChatId: null,
+      claimedUsername: null,
+      createdAt: serverTimestamp(),
+      createdBy: input.createdByEmail.trim().toLowerCase().slice(0, 120),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function listTelegramInvites(): Promise<TelegramInviteRecord[]> {
+  const path = 'telegram_invites';
+  try {
+    const q = query(collection(db, path), limit(100));
+    const snap = await getDocsFromServer(q);
+    return snap.docs.map((d) => {
+      const data = d.data();
+      return {
+        tokenHash: String(data.tokenHash || d.id),
+        salespersonId: String(data.salespersonId || ''),
+        salespersonName: String(data.salespersonName || ''),
+        expiresAt: timestampToIso(data.expiresAt),
+        usedAt: data.usedAt ? timestampToIso(data.usedAt) : null,
+        claimedChatId:
+          typeof data.claimedChatId === 'string' ? data.claimedChatId : null,
+        claimedUsername:
+          typeof data.claimedUsername === 'string' ? data.claimedUsername : null,
+        createdAt: timestampToIso(data.createdAt),
+        createdBy: String(data.createdBy || ''),
+      };
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function markTelegramInviteUsed(input: {
+  tokenHash: string;
+  claimedChatId: string;
+  claimedUsername?: string;
+}): Promise<void> {
+  const path = `telegram_invites/${input.tokenHash}`;
+  try {
+    await updateDoc(doc(db, 'telegram_invites', input.tokenHash), {
+      usedAt: serverTimestamp(),
+      claimedChatId: input.claimedChatId.slice(0, 40),
+      claimedUsername: input.claimedUsername ? input.claimedUsername.slice(0, 60) : null,
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteTelegramInviteDoc(tokenHash: string): Promise<void> {
+  if (!/^[a-f0-9]{64}$/.test(tokenHash)) return;
+  const path = `telegram_invites/${tokenHash}`;
+  try {
+    await deleteDoc(doc(db, 'telegram_invites', tokenHash));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }

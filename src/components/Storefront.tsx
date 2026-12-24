@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
   Check,
   ChevronDown,
+  Copy,
   Menu,
   MessageCircle,
   Minus,
@@ -20,6 +21,9 @@ import {
   buildTelegramUrl,
   buildWhatsAppUrl,
   DEFAULT_SITE_CONTENT,
+  formatDraftCartMessage,
+  formatOrderSummaryMessage,
+  formatOrderTimestamp,
   normalizeSiteContent,
   type SiteContent,
 } from '../lib/siteContent.ts';
@@ -67,6 +71,10 @@ export function Storefront({ onNavigateAdmin }: StorefrontProps) {
   const [submittingOrder, setSubmittingOrder] = useState(false);
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
   const [receipt, setReceipt] = useState<OrderReceipt | null>(null);
+  const [telegramAutoSent, setTelegramAutoSent] = useState(false);
+  const [telegramRecipients, setTelegramRecipients] = useState<string[]>([]);
+  const [copiedReceipt, setCopiedReceipt] = useState(false);
+  const [selectedSalesRepId, setSelectedSalesRepId] = useState('');
 
   async function fetchProducts() {
     try {
@@ -155,27 +163,67 @@ export function Storefront({ onNavigateAdmin }: StorefrontProps) {
   const generalMessage = `Hi ${content.site_name}, I would like to buy from your store.`;
   const cartMessage = useMemo(() => {
     if (cart.length === 0) return generalMessage;
-    const summary = cart
-      .map((i) => `${i.qty}x ${i.name} ($${(i.qty * i.price).toFixed(2)})`)
-      .join(', ');
-    return `Hi ${content.site_name}, I'd like to buy: ${summary}. Subtotal: $${cartSubtotal.toFixed(2)}.`;
-  }, [cart, cartSubtotal, content.site_name, generalMessage]);
+    return formatDraftCartMessage({
+      siteName: content.site_name,
+      items: cart.map((i) => ({ name: i.name, price: i.price, qty: i.qty })),
+      subtotal: cartSubtotal,
+      customerName,
+      customerEmail,
+      customerPhone,
+      shippingAddress,
+    });
+  }, [
+    cart,
+    cartSubtotal,
+    content.site_name,
+    customerEmail,
+    customerName,
+    customerPhone,
+    generalMessage,
+    shippingAddress,
+  ]);
 
   const receiptMessage = useMemo(() => {
     if (!receipt) return '';
-    return `Hi ${content.site_name}, I just placed Order #${receipt.orderNumber} ($${receipt.totalAmount.toFixed(2)}).`;
+    return formatOrderSummaryMessage(receipt, content.site_name);
   }, [receipt, content.site_name]);
+
+  const activeSalesReps = useMemo(
+    () =>
+      (content.telegram_sales_reps || []).filter(
+        (r) => r.active && r.telegram_connected,
+      ),
+    [content.telegram_sales_reps],
+  );
+  const effectiveSelectedRep = useMemo(() => {
+    if (content.telegram_routing_mode !== 'customer_choice') return null;
+    if (activeSalesReps.length === 0) return null;
+    return (
+      activeSalesReps.find((r) => r.id === selectedSalesRepId) || activeSalesReps[0]
+    );
+  }, [activeSalesReps, content.telegram_routing_mode, selectedSalesRepId]);
+
+  const activeCartTelegramTarget =
+    effectiveSelectedRep?.telegram_contact || content.telegram_contact;
+  const activeCartWhatsAppTarget =
+    effectiveSelectedRep?.whatsapp_number || content.whatsapp_number;
 
   const contactTelUrl = buildTelUrl(content.contact_phone);
   const contactWhatsAppUrl = buildWhatsAppUrl(content.whatsapp_number, generalMessage);
   const contactTelegramUrl = buildTelegramUrl(content.telegram_contact, generalMessage);
-  const cartWhatsAppUrl = buildWhatsAppUrl(content.whatsapp_number, cartMessage);
-  const cartTelegramUrl = buildTelegramUrl(content.telegram_contact, cartMessage);
+  const cartWhatsAppUrl = buildWhatsAppUrl(activeCartWhatsAppTarget, cartMessage);
+  const cartTelegramUrl = buildTelegramUrl(activeCartTelegramTarget, cartMessage);
   const receiptWhatsAppUrl = receipt
-    ? buildWhatsAppUrl(content.whatsapp_number, receiptMessage)
+    ? buildWhatsAppUrl(
+        receipt.assignedRepWhatsApp || content.whatsapp_number,
+        receiptMessage,
+      )
     : null;
   const receiptTelegramUrl = receipt
-    ? buildTelegramUrl(content.telegram_contact, receiptMessage)
+    ? buildTelegramUrl(
+        receipt.assignedRepTelegram || content.telegram_contact,
+        receiptMessage,
+      )
     : null;
 
   function addToCart(product: Product) {
@@ -264,12 +312,51 @@ export function Storefront({ onNavigateAdmin }: StorefrontProps) {
         })),
       });
 
-      setReceipt(createdReceipt);
+      const chosenRep = effectiveSelectedRep;
+      const receiptWithRep: OrderReceipt = {
+        ...createdReceipt,
+        assignedRepId: chosenRep?.id,
+        assignedRepName: chosenRep?.name || undefined,
+        assignedRepTelegram: chosenRep?.telegram_contact || undefined,
+        assignedRepWhatsApp: chosenRep?.whatsapp_number || undefined,
+      };
+
+      setReceipt(receiptWithRep);
+      setTelegramAutoSent(false);
+      setTelegramRecipients([]);
+      setCopiedReceipt(false);
       setCart([]);
       setCustomerName('');
       setCustomerEmail('');
       setCustomerPhone('');
       setShippingAddress('');
+
+      // Non-blocking optional server-side Telegram bot auto-forward (server resolves chat_id safely)
+      fetch('/api/orders/notify-telegram', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...receiptWithRep,
+          salesRepId: chosenRep?.id || '',
+          siteName: content.site_name,
+        }),
+      })
+        .then(async (res) => {
+          if (!res.ok) return;
+          const data = (await res.json()) as {
+            sent?: boolean;
+            recipients?: string[];
+          };
+          if (data.sent) {
+            setTelegramAutoSent(true);
+            if (Array.isArray(data.recipients)) {
+              setTelegramRecipients(data.recipients);
+            }
+          }
+        })
+        .catch(() => {
+          // Direct Telegram button remains available on the receipt
+        });
     } catch (err) {
       const message = err instanceof Error ? err.message : '';
       if (message.startsWith('{')) {
@@ -1083,77 +1170,136 @@ export function Storefront({ onNavigateAdmin }: StorefrontProps) {
           <div className="flex-1 px-4 py-4 sm:px-6 sm:py-5">
             {receipt ? (
               <div className="rounded-xl border border-[#cde5d6] bg-[#f4fbf6] p-5">
-                <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-full bg-[#166534] text-white">
-                  <Check className="h-5 w-5" />
+                <div className="mb-3 flex items-center justify-between gap-2">
+                  <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[#166534] text-white">
+                    <Check className="h-5 w-5" />
+                  </div>
+                  <span className="rounded-md bg-white px-2.5 py-1 text-[11px] font-semibold text-[#166534] ring-1 ring-[#cde5d6]">
+                    {receipt.status}
+                  </span>
                 </div>
-                <h3 className="mb-1 text-lg font-bold text-[#092035]">
+                <h3 className="mb-0.5 text-lg font-bold text-[#092035]">
                   Order #{receipt.orderNumber} Confirmed
                 </h3>
-                <p className="mb-4 text-sm text-[#355a44]">
-                  Thank you, {receipt.customerName}. Your products are reserved and preparing for
-                  dispatch to {receipt.shippingAddress}.
+                <p className="mb-3 font-mono text-[11px] text-[#355a44] tabular-nums">
+                  {formatOrderTimestamp(receipt.createdAt)}
                 </p>
+
+                <div className="mb-3 space-y-1 rounded-lg border border-[#cde5d6] bg-white/80 p-3 text-xs text-[#0c2338]">
+                  <p className="font-semibold text-[#092035]">{receipt.customerName}</p>
+                  <p className="break-all text-[#3b5268]">{receipt.customerEmail}</p>
+                  <p className="font-mono text-[#3b5268]">{receipt.customerPhone}</p>
+                  <p className="text-[#52687c]">{receipt.shippingAddress}</p>
+                </div>
+
                 <div className="space-y-2 border-y border-[#cde5d6] py-3 text-sm">
-                  {receipt.items.map((item) => (
-                    <div key={item.productName} className="flex justify-between gap-2">
+                  {receipt.items.map((item, idx) => (
+                    <div
+                      key={`${item.productName}-${idx}`}
+                      className="flex items-baseline justify-between gap-2"
+                    >
                       <span className="text-[#092035]">
-                        {item.quantity}× {item.productName}
+                        <span className="font-mono font-semibold tabular-nums">
+                          {item.quantity}×
+                        </span>{' '}
+                        {item.productName}{' '}
+                        <span className="font-mono text-[11px] text-[#52687c] tabular-nums">
+                          (${item.unitPrice.toFixed(2)})
+                        </span>
                       </span>
-                      <span className="font-mono tabular-nums text-[#092035]">
+                      <span className="shrink-0 font-mono tabular-nums text-[#092035]">
                         ${(item.quantity * item.unitPrice).toFixed(2)}
                       </span>
                     </div>
                   ))}
                 </div>
-                <div className="mt-3 mb-5 flex justify-between text-sm font-bold text-[#092035]">
-                  <span>Total Paid</span>
+                <div className="mt-3 mb-4 flex justify-between text-sm font-bold text-[#092035]">
+                  <span>Total</span>
                   <span className="font-mono tabular-nums">
                     ${receipt.totalAmount.toFixed(2)}
                   </span>
                 </div>
-                <div className="space-y-2.5">
+
+                {receipt.assignedRepName && (
+                  <p className="mb-3 rounded-lg bg-white/80 px-3 py-1.5 text-xs text-[#355a44] ring-1 ring-[#cde5d6]">
+                    Sales Rep: <strong className="text-[#092035]">{receipt.assignedRepName}</strong>
+                  </p>
+                )}
+
+                {telegramAutoSent && (
+                  <p className="mb-3 rounded-lg bg-[#e0f2fe] px-3 py-2 text-[11.5px] font-medium text-[#0c4a6e]">
+                    {telegramRecipients.length > 0
+                      ? `Order summary sent on Telegram to ${telegramRecipients.join(', ')}.`
+                      : 'Your order summary has been sent to our Telegram sales team.'}
+                  </p>
+                )}
+
+                <div className="space-y-2">
+                  {receiptTelegramUrl && (
+                    <a
+                      href={receiptTelegramUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-[#0284c7] px-4 text-sm font-semibold text-white transition-colors hover:bg-[#0369a1]"
+                    >
+                      <Send className="h-4 w-4 shrink-0" />
+                      <span>Send Order on Telegram</span>
+                    </a>
+                  )}
+                  <div
+                    className={`grid gap-2 ${
+                      receiptWhatsAppUrl ? 'grid-cols-2' : 'grid-cols-1'
+                    }`}
+                  >
+                    {receiptWhatsAppUrl && (
+                      <a
+                        href={receiptWhatsAppUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="flex h-10 items-center justify-center gap-1.5 rounded-lg bg-[#16a34a] px-3 text-xs font-semibold text-white hover:bg-[#15803d]"
+                      >
+                        <MessageCircle className="h-4 w-4 shrink-0" />
+                        <span>WhatsApp</span>
+                      </a>
+                    )}
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          await navigator.clipboard.writeText(receiptMessage);
+                          setCopiedReceipt(true);
+                          window.setTimeout(() => setCopiedReceipt(false), 2200);
+                        } catch {
+                          setToast('Could not copy order details.');
+                        }
+                      }}
+                      className="flex h-10 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-[#cde5d6] bg-white px-3 text-xs font-semibold text-[#092035] hover:bg-[#edf7f0]"
+                    >
+                      {copiedReceipt ? (
+                        <>
+                          <Check className="h-3.5 w-3.5 text-[#166534]" />
+                          <span>Copied</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="h-3.5 w-3.5" />
+                          <span>Copy Details</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
                   <button
                     type="button"
                     onClick={() => {
                       setReceipt(null);
+                      setTelegramAutoSent(false);
+                      setCopiedReceipt(false);
                       setCartOpen(false);
                     }}
-                    className="h-11 w-full cursor-pointer rounded-lg bg-[#092035] text-sm font-semibold text-white hover:bg-[#143656]"
+                    className="h-10 w-full cursor-pointer rounded-lg bg-[#092035] text-sm font-semibold text-white hover:bg-[#143656]"
                   >
                     Continue Shopping
                   </button>
-                  {(receiptWhatsAppUrl || receiptTelegramUrl) && (
-                    <div
-                      className={`grid gap-2 ${
-                        receiptWhatsAppUrl && receiptTelegramUrl
-                          ? 'grid-cols-2'
-                          : 'grid-cols-1'
-                      }`}
-                    >
-                      {receiptWhatsAppUrl && (
-                        <a
-                          href={receiptWhatsAppUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="flex h-10 items-center justify-center gap-1.5 rounded-lg bg-[#16a34a] px-3 text-xs font-semibold text-white hover:bg-[#15803d]"
-                        >
-                          <MessageCircle className="h-4 w-4 shrink-0" />
-                          <span>WhatsApp</span>
-                        </a>
-                      )}
-                      {receiptTelegramUrl && (
-                        <a
-                          href={receiptTelegramUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="flex h-10 items-center justify-center gap-1.5 rounded-lg bg-[#0284c7] px-3 text-xs font-semibold text-white hover:bg-[#0369a1]"
-                        >
-                          <Send className="h-4 w-4 shrink-0" />
-                          <span>Telegram</span>
-                        </a>
-                      )}
-                    </div>
-                  )}
                 </div>
               </div>
             ) : cart.length === 0 ? (
@@ -1293,6 +1439,29 @@ export function Storefront({ onNavigateAdmin }: StorefrontProps) {
                 placeholder="Delivery Address or Gym Location"
                 className="h-10 w-full rounded-lg border border-[#cbd9e8] bg-white px-3 text-base text-[#092035] focus:border-[#143656] focus:outline-none sm:text-sm"
               />
+              {content.telegram_routing_mode === 'customer_choice' &&
+                activeSalesReps.length > 0 && (
+                  <div>
+                    <label
+                      htmlFor="checkout-sales-rep"
+                      className="mb-1 block text-[11px] font-semibold text-[#3b5268]"
+                    >
+                      Sales Representative
+                    </label>
+                    <select
+                      id="checkout-sales-rep"
+                      value={effectiveSelectedRep?.id || ''}
+                      onChange={(e) => setSelectedSalesRepId(e.target.value)}
+                      className="h-10 w-full cursor-pointer rounded-lg border border-[#cbd9e8] bg-white px-3 text-base text-[#092035] focus:border-[#143656] focus:outline-none sm:text-sm"
+                    >
+                      {activeSalesReps.map((rep) => (
+                        <option key={rep.id} value={rep.id}>
+                          {rep.name || rep.telegram_contact || 'Sales Rep'}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
               {checkoutError && (
                 <p className="rounded-lg bg-[#fee2e2] px-3 py-2 text-xs font-medium text-[#991b1b]">
                   {checkoutError}
@@ -1341,7 +1510,7 @@ export function Storefront({ onNavigateAdmin }: StorefrontProps) {
                 </div>
               )}
               <p className="text-center text-[11.5px] text-[#52687c]">
-                Pay on delivery · Instant order confirmation
+                Place Order first to confirm your order number and match our Telegram &amp; admin records.
               </p>
             </form>
           )}

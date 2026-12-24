@@ -239,5 +239,61 @@ service cloud.firestore {
 
       allow delete: if false;
     }
+
+    // ==================== TELEGRAM INVITES COLLECTION ====================
+    function isValidTelegramInvite(data, docId) {
+      return data.keys().hasAll([
+          'tokenHash',
+          'salespersonId',
+          'salespersonName',
+          'expiresAt',
+          'createdAt',
+          'createdBy'
+        ])
+        && data.keys().hasOnly([
+          'tokenHash',
+          'salespersonId',
+          'salespersonName',
+          'expiresAt',
+          'usedAt',
+          'claimedChatId',
+          'claimedUsername',
+          'createdAt',
+          'createdBy'
+        ])
+        && docId.size() == 64 && docId.matches('^[a-f0-9]+$')
+        && data.tokenHash == docId
+        && data.salespersonId is string && data.salespersonId.size() >= 2 && data.salespersonId.size() <= 48
+        && data.salespersonName is string && data.salespersonName.size() >= 1 && data.salespersonName.size() <= 60
+        && data.expiresAt is timestamp
+        && data.createdAt is timestamp
+        && data.createdBy is string && data.createdBy.size() >= 3 && data.createdBy.size() <= 120
+        && (!('usedAt' in data) || data.usedAt == null || data.usedAt is timestamp)
+        && (!('claimedChatId' in data) || data.claimedChatId == null || (data.claimedChatId is string && data.claimedChatId.size() <= 40))
+        && (!('claimedUsername' in data) || data.claimedUsername == null || (data.claimedUsername is string && data.claimedUsername.size() <= 60));
+    }
+
+    match /telegram_invites/{tokenHash} {
+      allow get: if isAdmin();
+      allow list: if isAdmin();
+
+      allow create: if isAdmin()
+        && isValidTelegramInvite(incoming(), tokenHash)
+        && incoming().createdAt == request.time
+        && incoming().createdBy == userEmailLower()
+        && (!('usedAt' in incoming()) || incoming().usedAt == null);
+
+      allow update: if isAdmin()
+        && isValidTelegramInvite(incoming(), tokenHash)
+        && incoming().tokenHash == existing().tokenHash
+        && incoming().salespersonId == existing().salespersonId
+        && incoming().createdAt == existing().createdAt
+        && incoming().createdBy == existing().createdBy
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'usedAt', 'claimedChatId', 'claimedUsername'
+        ]);
+
+      allow delete: if isAdmin();
+    }
   }
 }

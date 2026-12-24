@@ -45,7 +45,7 @@ export function BottleVisual({
     return (
       <img
         src={safeSrc}
-        alt={`${name} protein shake bottle`}
+        alt={`${name} product`}
         referrerPolicy="no-referrer"
         onError={() => setImgFailed(true)}
         className={`h-full w-full object-cover object-center ${className}`}
@@ -56,7 +56,7 @@ export function BottleVisual({
   return (
     <div
       className={`flex h-full w-full items-center justify-center bg-[#f0f4f8] ${className}`}
-      aria-label={`${name} protein shake bottle`}
+      aria-label={`${name} product`}
     >
       <svg
         viewBox="0 0 180 200"

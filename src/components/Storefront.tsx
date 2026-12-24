@@ -74,7 +74,7 @@ export function Storefront({ onNavigateAdmin }: StorefrontProps) {
       const data = await loadProductsFromDb();
       setProducts(data);
     } catch {
-      setLoadError('Unable to load shakes right now.');
+      setLoadError('Unable to load products right now.');
     } finally {
       setLoading(false);
     }
@@ -98,7 +98,7 @@ export function Storefront({ onNavigateAdmin }: StorefrontProps) {
         if (data.lab_banner_image_url) setLabBannerImage(data.lab_banner_image_url);
         const normalized = normalizeSiteContent(data.content);
         setContent(normalized);
-        document.title = `${normalized.site_name} — Premium Gym Protein Shakes`;
+        document.title = `${normalized.site_name} — Premium Products`;
       })
       .catch(() => {
         // Keep defaults if settings cannot be fetched
@@ -245,7 +245,7 @@ export function Storefront({ onNavigateAdmin }: StorefrontProps) {
     e.preventDefault();
     setCheckoutError(null);
     if (cart.length === 0) {
-      setCheckoutError('Add at least one shake to your cart before checking out.');
+      setCheckoutError('Add at least one product to your cart before checking out.');
       return;
     }
 
@@ -355,7 +355,7 @@ export function Storefront({ onNavigateAdmin }: StorefrontProps) {
                 setMobileMenuOpen(false);
                 setSearchOpen(true);
               }}
-              aria-label="Search shakes"
+              aria-label="Search products"
               className="flex h-10 w-10 cursor-pointer items-center justify-center rounded-lg text-[#092035] transition-colors hover:bg-[#092035]/8"
             >
               <Search className="h-[18px] w-[18px]" />
@@ -513,7 +513,7 @@ export function Storefront({ onNavigateAdmin }: StorefrontProps) {
 
           <div
             role="tablist"
-            aria-label="Filter shakes by formula"
+            aria-label="Filter products by category"
             className="no-scrollbar flex max-w-full items-center gap-1 overflow-x-auto rounded-lg bg-[#e2ebf4] p-1 sm:w-fit"
           >
             {CATEGORIES.map((cat) => {
@@ -583,14 +583,14 @@ export function Storefront({ onNavigateAdmin }: StorefrontProps) {
         ) : filteredProducts.length === 0 ? (
           <div className="rounded-xl border border-[#dce6f0] bg-white p-10 text-center">
             <p className="mb-3 text-sm text-[#52687c]">
-              No shakes match the selected formula filter.
+              No products match the selected filter.
             </p>
             <button
               type="button"
               onClick={() => setCategory('All')}
               className="cursor-pointer rounded-lg bg-[#092035] px-5 py-2 text-sm font-semibold text-white hover:bg-[#143656]"
             >
-              Show All Shakes
+              Show All Products
             </button>
           </div>
         ) : (
@@ -970,11 +970,11 @@ export function Storefront({ onNavigateAdmin }: StorefrontProps) {
         <div
           role="dialog"
           aria-modal="true"
-          aria-label="Search shakes"
+          aria-label="Search products"
           className="fixed inset-x-3 top-5 z-50 flex max-h-[calc(100dvh-2.5rem)] flex-col rounded-2xl border border-[#dce6f0] bg-white p-4 shadow-[0_24px_48px_rgba(9,32,53,0.2)] sm:inset-x-auto sm:top-[12%] sm:left-1/2 sm:w-[min(520px,92vw)] sm:-translate-x-1/2 sm:p-5"
         >
           <div className="mb-3 flex shrink-0 items-center justify-between">
-            <h2 className="text-base font-bold text-[#092035]">Search Shakes</h2>
+            <h2 className="text-base font-bold text-[#092035]">Search Products</h2>
             <button
               type="button"
               onClick={() => setSearchOpen(false)}
@@ -998,7 +998,7 @@ export function Storefront({ onNavigateAdmin }: StorefrontProps) {
           <div className="min-h-0 flex-1 space-y-2 overflow-y-auto">
             {searchResults.length === 0 ? (
               <p className="py-6 text-center text-sm text-[#52687c]">
-                No shakes found for &ldquo;{searchQuery}&rdquo;.
+                No products found for &ldquo;{searchQuery}&rdquo;.
               </p>
             ) : (
               searchResults.map((p) => (
@@ -1047,14 +1047,14 @@ export function Storefront({ onNavigateAdmin }: StorefrontProps) {
       <aside
         role="dialog"
         aria-modal="true"
-        aria-label="Your shake cart"
+        aria-label="Your product cart"
         className={`fixed top-0 right-0 z-50 flex h-[100dvh] w-full flex-col bg-white shadow-[-16px_0_40px_rgba(9,32,53,0.16)] transition-transform duration-200 sm:w-[430px] ${
           cartOpen ? 'translate-x-0' : 'pointer-events-none translate-x-full'
         }`}
       >
         <div className="flex shrink-0 items-center justify-between border-b border-[#e4ecf4] px-4 py-3.5 sm:px-6 sm:py-4">
           <h2 className="text-base font-bold text-[#092035]">
-            Your Shake Cart{' '}
+            Your Cart{' '}
             <span className="font-mono text-sm font-normal text-[#52687c] tabular-nums">
               ({cartCount})
             </span>
@@ -1081,7 +1081,7 @@ export function Storefront({ onNavigateAdmin }: StorefrontProps) {
                   Order #{receipt.orderNumber} Confirmed
                 </h3>
                 <p className="mb-4 text-sm text-[#355a44]">
-                  Thank you, {receipt.customerName}. Your shakes are reserved and preparing for
+                  Thank you, {receipt.customerName}. Your products are reserved and preparing for
                   dispatch to {receipt.shippingAddress}.
                 </p>
                 <div className="space-y-2 border-y border-[#cde5d6] py-3 text-sm">
@@ -1152,14 +1152,14 @@ export function Storefront({ onNavigateAdmin }: StorefrontProps) {
                 <ShoppingBag className="mb-3 h-10 w-10 text-[#9db0c2]" />
                 <p className="mb-1 text-sm font-semibold text-[#092035]">Your cart is empty</p>
                 <p className="mb-5 text-sm text-[#52687c]">
-                  Add any protein shake to start your order.
+                  Add any product to start your order.
                 </p>
                 <button
                   type="button"
                   onClick={() => setCartOpen(false)}
                   className="h-11 cursor-pointer rounded-lg bg-[#092035] px-5 text-sm font-semibold text-white hover:bg-[#143656] sm:h-10"
                 >
-                  Browse Shakes
+                  Browse Products
                 </button>
               </div>
             ) : (

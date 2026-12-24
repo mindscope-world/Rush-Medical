@@ -112,6 +112,8 @@ function mapAuthError(err: unknown): string {
   switch (code) {
     case 'auth/operation-not-allowed':
       return 'Email/Password sign-in is not turned on yet. Open Firebase Console → Authentication → Sign-in method → Email/Password → Enable. Google Sign-In works immediately.';
+    case 'auth/unauthorized-domain':
+      return `This domain (${window.location.hostname}) is not authorized for sign-in yet. Add it under Firebase Console → Authentication → Settings → Authorized domains, then refresh and try again.`;
     case 'auth/popup-closed-by-user':
       return 'Sign-in window was closed before completing.';
     case 'auth/popup-blocked':
@@ -444,7 +446,7 @@ export function AdminDashboard({
     setDataError(null);
     try {
       await seedStarterProducts();
-      setNotice('Loaded 6 starter shakes into your catalog.');
+      setNotice('Loaded 6 sample products into your catalog.');
       await loadDashboard();
     } catch (err) {
       setDataError(formatReadableError(err, 'Unable to load starter catalog.'));
@@ -1034,7 +1036,7 @@ export function AdminDashboard({
             <p className="mt-1 text-[11px] text-[#647b91] sm:text-xs">Awaiting fulfillment</p>
           </div>
           <div className="rounded-xl border border-[#dce6f0] bg-white p-4 sm:p-5">
-            <p className="mb-1 text-xs font-medium text-[#52687c] sm:mb-1.5">Active Shakes</p>
+            <p className="mb-1 text-xs font-medium text-[#52687c] sm:mb-1.5">Active Products</p>
             <p className="font-mono text-xl font-bold text-[#092035] tabular-nums sm:text-2xl">
               {stats.totalProducts}
             </p>
@@ -1097,7 +1099,7 @@ export function AdminDashboard({
                   type="text"
                   value={productQuery}
                   onChange={(e) => setProductQuery(e.target.value)}
-                  placeholder="Filter shakes..."
+                  placeholder="Filter products..."
                   className="h-10 w-full rounded-lg border border-[#cbd9e8] bg-[#f8fbff] pr-3 pl-9 text-base text-[#092035] focus:border-[#143656] focus:bg-white focus:outline-none sm:h-9 sm:text-sm"
                 />
               </div>
@@ -1107,7 +1109,7 @@ export function AdminDashboard({
                 className="flex h-10 w-full shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-[#092035] px-4 text-sm font-semibold text-white whitespace-nowrap hover:bg-[#143656] sm:h-9 sm:w-auto"
               >
                 <Plus className="h-4 w-4" />
-                <span>Add New Shake</span>
+                <span>Add New Product</span>
               </button>
             </div>
 
@@ -1115,7 +1117,7 @@ export function AdminDashboard({
               <div className="flex flex-col items-center justify-between gap-3 border-b border-[#e4ecf4] bg-[#f4f8fc] px-4 py-4 sm:flex-row sm:px-5">
                 <p className="text-sm text-[#364f66]">
                   Your cloud catalog is empty. Add your own products above, or optionally
-                  insert 6 sample shakes into your database (fully editable and removable).
+                  insert 6 sample products into your database (fully editable and removable).
                 </p>
                 <button
                   type="button"
@@ -1123,7 +1125,7 @@ export function AdminDashboard({
                   onClick={handleSeedStarter}
                   className="h-10 w-full shrink-0 cursor-pointer rounded-lg border border-[#092035]/20 bg-white px-4 text-xs font-semibold text-[#092035] whitespace-nowrap hover:bg-[#edf3f9] disabled:opacity-60 sm:h-9 sm:w-auto"
                 >
-                  {seedingCatalog ? 'Adding…' : 'Add 6 Sample Shakes'}
+                  {seedingCatalog ? 'Adding…' : 'Add 6 Sample Products'}
                 </button>
               </div>
             )}
@@ -1138,7 +1140,7 @@ export function AdminDashboard({
                 ))
               ) : filteredProducts.length === 0 ? (
                 <p className="px-4 py-10 text-center text-sm text-[#52687c]">
-                  No shakes found. Add a product to populate the storefront.
+                  No products found. Add a product to populate the storefront.
                 </p>
               ) : (
                 filteredProducts.map((p) => (
@@ -1217,7 +1219,7 @@ export function AdminDashboard({
               <table className="w-full min-w-[720px] border-collapse text-left text-sm">
                 <thead>
                   <tr className="border-b border-[#e4ecf4] bg-[#f8fbff] text-xs font-semibold text-[#52687c]">
-                    <th className="px-5 py-3">Shake</th>
+                    <th className="px-5 py-3">Product</th>
                     <th className="px-4 py-3">Formula</th>
                     <th className="px-4 py-3">Label</th>
                     <th className="px-4 py-3 text-right">Price</th>
@@ -1237,7 +1239,7 @@ export function AdminDashboard({
                   ) : filteredProducts.length === 0 ? (
                     <tr>
                       <td colSpan={6} className="px-5 py-10 text-center text-sm text-[#52687c]">
-                        No shakes found. Add a product to populate the storefront.
+                        No products found. Add a product to populate the storefront.
                       </td>
                     </tr>
                   ) : (
@@ -1599,7 +1601,7 @@ export function AdminDashboard({
           >
             <div className="mb-4 flex items-center justify-between">
               <h2 className="text-lg font-bold text-[#092035]">
-                {productForm.id !== null ? 'Edit Shake' : 'Add New Shake'}
+                {productForm.id !== null ? 'Edit Product' : 'Add New Product'}
               </h2>
               <button
                 type="button"
@@ -1626,7 +1628,7 @@ export function AdminDashboard({
                   {productForm.badge || 'Nutrition highlight'}
                 </p>
                 <p className="truncate text-base font-bold text-[#092035]">
-                  {productForm.name || 'Shake Name'}
+                  {productForm.name || 'Product Name'}
                 </p>
                 <p className="truncate text-xs text-[#52687c]">
                   {productForm.sub || 'Formula subtitle'} ·{' '}
@@ -1640,7 +1642,7 @@ export function AdminDashboard({
             <div className="space-y-3">
               <div>
                 <label className="mb-1 block text-xs font-semibold text-[#092035]">
-                  Shake Name / Flavor
+                  Product Name
                 </label>
                 <input
                   type="text"
@@ -1794,10 +1796,10 @@ export function AdminDashboard({
             onClick={(e) => e.stopPropagation()}
             className="w-full max-w-sm rounded-2xl border border-[#dce6f0] bg-white p-5 shadow-xl sm:p-6"
           >
-            <h2 className="mb-2 text-lg font-bold text-[#092035]">Delete Shake?</h2>
+            <h2 className="mb-2 text-lg font-bold text-[#092035]">Delete Product?</h2>
             <p className="mb-5 text-sm leading-relaxed text-[#52687c]">
               Remove <strong className="text-[#092035]">{deleteTarget.name}</strong> from the
-              live storefront? Past orders referencing this shake will remain intact.
+              live storefront? Past orders referencing this product will remain intact.
             </p>
             <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end sm:gap-2.5">
               <button

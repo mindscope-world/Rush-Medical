@@ -48,7 +48,7 @@ export const DEFAULT_SITE_CONTENT: SiteContent = {
   hero_title_line1: 'A Stronger',
   hero_title_line2: 'Tomorrow',
   hero_description:
-    'Ready-to-drink gym protein shakes engineered for faster recovery, clean daily macros, and zero added sugar.',
+    'Ready-to-drink gym protein products engineered for faster recovery, clean daily macros, and zero added sugar.',
   hero_cta_label: 'Shop the Catalog',
   trust_items: [
     'Third-party verified purity',
@@ -58,7 +58,7 @@ export const DEFAULT_SITE_CONTENT: SiteContent = {
   ],
   products_eyebrow: 'Featured formulas',
   products_title_prefix: 'Our Most Popular',
-  products_title_accent: 'Shakes',
+  products_title_accent: 'Products',
   science_eyebrow: 'Why RushModa',
   science_title_line1: 'Built On Science.',
   science_title_line2: 'Backed By Results.',
@@ -96,11 +96,11 @@ export const DEFAULT_SITE_CONTENT: SiteContent = {
   faq_title_accent: 'Asked Questions',
   faqs: [
     {
-      q: 'How much protein is in each shake?',
+      q: 'How much protein is in each product?',
       a: 'Our Whey Isolate line delivers 30g of fast-absorbing protein per bottle with 140 calories and 0g added sugar. Plant Based formulas deliver 24g of organic pea and almond protein.',
     },
     {
-      q: 'Are your shakes suitable for lactose sensitivity?',
+      q: 'Are your products suitable for lactose sensitivity?',
       a: 'Yes. Cold-filtered Whey Isolate removes 99% of lactose for comfortable digestion, and our Plant Based collection is 100% dairy-free.',
     },
     {
@@ -109,11 +109,11 @@ export const DEFAULT_SITE_CONTENT: SiteContent = {
     },
     {
       q: 'How are stock levels and pricing kept accurate?',
-      a: 'Every shake listing and stock count is read live from the store database. Placing an order verifies current availability and reserves your bottles atomically.',
+      a: 'Every product listing and stock count is read live from the store database. Placing an order verifies current availability and reserves your items.',
     },
   ],
   footer_tagline:
-    'High-protein gym shakes built for clean recovery and consistent daily training.',
+    'High-quality products built for clean recovery and consistent daily training.',
   copyright_text: '© 2026 RushModa. All rights reserved.',
   contact_phone: '',
   whatsapp_number: '',

@@ -270,11 +270,20 @@ export function Storefront({ onNavigateAdmin }: StorefrontProps) {
       setCustomerEmail('');
       setCustomerPhone('');
       setShippingAddress('');
-      await fetchProducts();
     } catch (err) {
       const message = err instanceof Error ? err.message : '';
       if (message.startsWith('{')) {
-        setCheckoutError('Unable to place your order right now. Please try again.');
+        try {
+          const parsed = JSON.parse(message) as { error?: string };
+          const raw = String(parsed.error || '').toLowerCase();
+          if (raw.includes('offline') || raw.includes('network') || raw.includes('unavailable')) {
+            setCheckoutError('Unable to reach the store right now. Check your connection and try again.');
+          } else {
+            setCheckoutError('Unable to place your order right now. Please verify your details and try again.');
+          }
+        } catch {
+          setCheckoutError('Unable to place your order right now. Please try again.');
+        }
       } else {
         setCheckoutError(message || 'Unable to place order.');
       }

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   createUserWithEmailAndPassword,
   sendEmailVerification,
@@ -13,8 +13,11 @@ import {
   ArrowLeft,
   Camera,
   LogOut,
+  Mail,
   MailCheck,
+  MapPin,
   Pencil,
+  Phone,
   Plus,
   RefreshCw,
   Search,
@@ -37,6 +40,7 @@ import { SiteContentEditor } from './SiteContentEditor.tsx';
 import { AdminTeamPanel } from './AdminTeamPanel.tsx';
 import { auth, googleProvider, OWNER_ADMIN_EMAIL } from '../lib/firebase.ts';
 import {
+  buildTelUrl,
   DEFAULT_SITE_CONTENT,
   normalizeSiteContent,
   type SiteContent,
@@ -52,6 +56,7 @@ import {
   saveProduct,
   saveStoreSettings,
   seedStarterProducts,
+  subscribeOrders,
   subscribeProducts,
   updateOrderStatus,
   verifyAdminAccess,
@@ -205,7 +210,9 @@ export function AdminDashboard({
 
   // Filters
   const [productQuery, setProductQuery] = useState('');
+  const [orderQuery, setOrderQuery] = useState('');
   const [orderFilter, setOrderFilter] = useState<'All' | OrderStatus>('All');
+  const seenOrderIdsRef = useRef<Set<string> | null>(null);
 
   // Product modal
   const [modalOpen, setModalOpen] = useState(false);
@@ -288,7 +295,10 @@ export function AdminDashboard({
   }, [user, isAdmin, mediaFetch]);
 
   useEffect(() => {
-    if (!user || !user.emailVerified || !isAdmin) return;
+    if (!user || !user.emailVerified || !isAdmin) {
+      seenOrderIdsRef.current = null;
+      return;
+    }
     void loadDashboard();
     const unsubscribeProducts = subscribeProducts(
       (nextProducts) => {
@@ -298,7 +308,28 @@ export function AdminDashboard({
         setDataError(formatReadableError(err, 'Unable to sync products.'));
       },
     );
-    return unsubscribeProducts;
+    const unsubscribeOrders = subscribeOrders(
+      (nextOrders) => {
+        const previousIds = seenOrderIdsRef.current;
+        if (previousIds) {
+          const fresh = nextOrders.find((o) => !previousIds.has(o.id));
+          if (fresh) {
+            setNotice(
+              `New order #${fresh.orderNumber} received from ${fresh.customer_name}.`,
+            );
+          }
+        }
+        seenOrderIdsRef.current = new Set(nextOrders.map((o) => o.id));
+        setOrders(nextOrders);
+      },
+      (err) => {
+        setDataError(formatReadableError(err, 'Unable to sync orders.'));
+      },
+    );
+    return () => {
+      unsubscribeProducts();
+      unsubscribeOrders();
+    };
   }, [user, isAdmin, loadDashboard]);
 
   useEffect(() => {
@@ -527,7 +558,6 @@ export function AdminDashboard({
     try {
       await updateOrderStatus(order.id, status);
       setNotice(`Order #${order.orderNumber} updated to ${status}.`);
-      await loadDashboard();
     } catch (err) {
       setDataError(formatReadableError(err, 'Unable to update order.'));
     }
@@ -610,9 +640,16 @@ export function AdminDashboard({
   }, [products, productQuery]);
 
   const filteredOrders = useMemo(() => {
-    if (orderFilter === 'All') return orders;
-    return orders.filter((o) => o.status === orderFilter);
-  }, [orders, orderFilter]);
+    const q = orderQuery.trim().toLowerCase();
+    return orders.filter((o) => {
+      if (orderFilter !== 'All' && o.status !== orderFilter) return false;
+      if (!q) return true;
+      const itemsText = o.items.map((i) => i.productName).join(' ');
+      return `${o.orderNumber} ${o.customer_name} ${o.customer_email} ${o.customer_phone} ${o.shipping_address} ${itemsText}`
+        .toLowerCase()
+        .includes(q);
+    });
+  }, [orders, orderFilter, orderQuery]);
 
   // ==================== LOADING GATE ====================
   if (!authReady || checkingAccess) {
@@ -1056,7 +1093,12 @@ export function AdminDashboard({
             {(
               [
                 ['products', 'Products Inventory'],
-                ['orders', 'Customer Orders'],
+                [
+                  'orders',
+                  stats.pendingOrders > 0
+                    ? `Customer Orders (${stats.pendingOrders})`
+                    : 'Customer Orders',
+                ],
                 ['images', 'Storefront Images'],
                 ['contact', 'Contact'],
                 ['content', 'Site Content'],
@@ -1335,93 +1377,168 @@ export function AdminDashboard({
         ) : activeTab === 'orders' ? (
           /* ORDERS TAB */
           <section className="overflow-hidden rounded-xl border border-[#dce6f0] bg-white">
-            <div className="no-scrollbar flex flex-nowrap items-center gap-1.5 overflow-x-auto border-b border-[#e4ecf4] p-3.5 sm:flex-wrap sm:p-4">
-              {STATUS_FILTERS.map((st) => {
-                const active = orderFilter === st;
-                return (
-                  <button
-                    key={st}
-                    type="button"
-                    onClick={() => setOrderFilter(st)}
-                    className={`shrink-0 cursor-pointer rounded-md px-3 py-2 text-xs font-semibold whitespace-nowrap transition-colors sm:py-1.5 ${
-                      active
-                        ? 'bg-[#092035] text-white'
-                        : 'bg-[#f4f7fb] text-[#496075] hover:text-[#092035]'
-                    }`}
-                  >
-                    {st}
-                  </button>
-                );
-              })}
+            <div className="flex flex-col gap-3 border-b border-[#e4ecf4] p-3.5 sm:flex-row sm:items-center sm:justify-between sm:p-4">
+              <div className="no-scrollbar flex flex-nowrap items-center gap-1.5 overflow-x-auto sm:flex-wrap">
+                {STATUS_FILTERS.map((st) => {
+                  const active = orderFilter === st;
+                  const count =
+                    st === 'All'
+                      ? orders.length
+                      : orders.filter((o) => o.status === st).length;
+                  return (
+                    <button
+                      key={st}
+                      type="button"
+                      onClick={() => setOrderFilter(st)}
+                      className={`shrink-0 cursor-pointer rounded-md px-3 py-2 text-xs font-semibold whitespace-nowrap transition-colors sm:py-1.5 ${
+                        active
+                          ? 'bg-[#092035] text-white'
+                          : 'bg-[#f4f7fb] text-[#496075] hover:text-[#092035]'
+                      }`}
+                    >
+                      {st}
+                      {count > 0 ? ` (${count})` : ''}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="relative w-full sm:w-64">
+                <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#647b91]" />
+                <input
+                  type="text"
+                  value={orderQuery}
+                  onChange={(e) => setOrderQuery(e.target.value)}
+                  placeholder="Search order # or customer..."
+                  className="h-10 w-full rounded-lg border border-[#cbd9e8] bg-[#f8fbff] pr-3 pl-9 text-base text-[#092035] focus:border-[#143656] focus:bg-white focus:outline-none sm:h-9 sm:text-sm"
+                />
+              </div>
             </div>
 
             {/* Mobile card list */}
             <div className="divide-y divide-[#edf2f7] md:hidden">
               {filteredOrders.length === 0 ? (
                 <p className="px-4 py-10 text-center text-sm text-[#52687c]">
-                  {orderFilter === 'All'
-                    ? 'No customer orders have been placed yet.'
-                    : `No ${orderFilter.toLowerCase()} orders found.`}
+                  {orderQuery.trim()
+                    ? `No orders match "${orderQuery.trim()}".`
+                    : orderFilter === 'All'
+                      ? 'No customer orders have been placed yet.'
+                      : `No ${orderFilter.toLowerCase()} orders found.`}
                 </p>
               ) : (
-                filteredOrders.map((order) => (
-                  <div key={order.id} className="space-y-2.5 p-4">
-                    <div className="flex items-baseline justify-between gap-2">
-                      <span className="font-mono text-sm font-bold text-[#092035] tabular-nums">
-                        Order #{order.orderNumber}
-                      </span>
-                      <span className="font-mono text-xs text-[#52687c] tabular-nums">
-                        {new Date(order.created_at).toLocaleDateString()}
-                      </span>
-                    </div>
-                    <div>
-                      <p className="text-sm font-semibold text-[#092035]">{order.customer_name}</p>
-                      <p className="text-xs break-all text-[#52687c]">
-                        {order.customer_email} · {order.customer_phone}
-                      </p>
-                      <p className="text-xs text-[#647b91]">{order.shipping_address}</p>
-                    </div>
-                    <div className="rounded-lg bg-[#f8fbff] px-3 py-2 text-xs leading-relaxed text-[#0c2338]">
-                      {order.items.map((item, idx) => (
-                        <div key={item.id || `${order.id}-${idx}`}>
-                          <span className="font-mono tabular-nums">{item.quantity}×</span>{' '}
-                          {item.productName}
-                        </div>
-                      ))}
-                    </div>
-                    <div className="flex items-center justify-between gap-3 pt-1">
-                      <span className="font-mono text-sm font-bold text-[#092035] tabular-nums">
-                        ${Number(order.total_amount).toFixed(2)}
-                      </span>
-                      <select
-                        aria-label={`Update status for order ${order.orderNumber}`}
-                        value={order.status}
-                        onChange={(e) =>
-                          void handleOrderStatus(order, e.target.value as OrderStatus)
-                        }
-                        className="h-10 cursor-pointer rounded-lg border border-[#cbd9e8] bg-white px-3 text-xs font-semibold text-[#092035] focus:border-[#143656] focus:outline-none"
-                      >
-                        {ORDER_STATUSES.map((st) => (
-                          <option key={st} value={st}>
-                            {st}
-                          </option>
+                filteredOrders.map((order) => {
+                  const safeMailto = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(
+                    order.customer_email.trim(),
+                  )
+                    ? `mailto:${order.customer_email.trim()}`
+                    : null;
+                  const safeTel = buildTelUrl(order.customer_phone);
+
+                  return (
+                    <div key={order.id} className="space-y-3 p-4">
+                      <div className="flex items-baseline justify-between gap-2">
+                        <span className="font-mono text-sm font-bold text-[#092035] tabular-nums">
+                          Order #{order.orderNumber}
+                        </span>
+                        <span className="font-mono text-[11px] text-[#52687c] tabular-nums">
+                          {new Date(order.created_at).toLocaleString([], {
+                            dateStyle: 'medium',
+                            timeStyle: 'short',
+                          })}
+                        </span>
+                      </div>
+                      <div className="space-y-1 text-xs">
+                        <p className="text-sm font-semibold text-[#092035]">
+                          {order.customer_name}
+                        </p>
+                        {safeMailto ? (
+                          <a
+                            href={safeMailto}
+                            className="flex items-center gap-1.5 break-all text-[#3b5268] hover:text-[#092035] hover:underline"
+                          >
+                            <Mail className="h-3.5 w-3.5 shrink-0 text-[#647b91]" />
+                            <span>{order.customer_email}</span>
+                          </a>
+                        ) : (
+                          <p className="flex items-center gap-1.5 break-all text-[#3b5268]">
+                            <Mail className="h-3.5 w-3.5 shrink-0 text-[#647b91]" />
+                            <span>{order.customer_email}</span>
+                          </p>
+                        )}
+                        {safeTel ? (
+                          <a
+                            href={safeTel}
+                            className="flex items-center gap-1.5 font-mono text-[#3b5268] hover:text-[#092035] hover:underline"
+                          >
+                            <Phone className="h-3.5 w-3.5 shrink-0 text-[#647b91]" />
+                            <span>{order.customer_phone}</span>
+                          </a>
+                        ) : (
+                          <p className="flex items-center gap-1.5 font-mono text-[#3b5268]">
+                            <Phone className="h-3.5 w-3.5 shrink-0 text-[#647b91]" />
+                            <span>{order.customer_phone}</span>
+                          </p>
+                        )}
+                        <p className="flex items-start gap-1.5 text-[#52687c]">
+                          <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#647b91]" />
+                          <span>{order.shipping_address}</span>
+                        </p>
+                      </div>
+                      <div className="space-y-1 rounded-lg bg-[#f8fbff] px-3 py-2 text-xs leading-relaxed text-[#0c2338]">
+                        {order.items.map((item, idx) => (
+                          <div
+                            key={item.id || `${order.id}-${idx}`}
+                            className="flex items-baseline justify-between gap-2"
+                          >
+                            <span>
+                              <span className="font-mono font-semibold tabular-nums">
+                                {item.quantity}×
+                              </span>{' '}
+                              {item.productName}{' '}
+                              <span className="font-mono text-[11px] text-[#647b91] tabular-nums">
+                                (${Number(item.unitPrice).toFixed(2)})
+                              </span>
+                            </span>
+                            <span className="shrink-0 font-mono font-medium tabular-nums">
+                              ${(item.quantity * Number(item.unitPrice)).toFixed(2)}
+                            </span>
+                          </div>
                         ))}
-                      </select>
+                      </div>
+                      <div className="flex items-center justify-between gap-3 pt-1">
+                        <span className="font-mono text-sm font-bold text-[#092035] tabular-nums">
+                          Total: ${Number(order.total_amount).toFixed(2)}
+                        </span>
+                        <select
+                          aria-label={`Update status for order ${order.orderNumber}`}
+                          value={order.status}
+                          onChange={(e) =>
+                            void handleOrderStatus(order, e.target.value as OrderStatus)
+                          }
+                          className="h-10 cursor-pointer rounded-lg border border-[#cbd9e8] bg-white px-3 text-xs font-semibold text-[#092035] focus:border-[#143656] focus:outline-none"
+                        >
+                          {ORDER_STATUSES.map((st) => (
+                            <option key={st} value={st}>
+                              {st}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
                     </div>
-                  </div>
-                ))
+                  );
+                })
               )}
             </div>
 
             <div className="hidden overflow-x-auto md:block">
-              <table className="w-full min-w-[740px] border-collapse text-left text-sm">
+              <table className="w-full min-w-[820px] border-collapse text-left text-sm">
                 <thead>
                   <tr className="border-b border-[#e4ecf4] bg-[#f8fbff] text-xs font-semibold text-[#52687c]">
                     <th className="px-5 py-3">Order</th>
-                    <th className="px-4 py-3">Customer</th>
-                    <th className="px-4 py-3">Items</th>
+                    <th className="px-4 py-3">Customer Details</th>
+                    <th className="px-4 py-3">Ordered Items</th>
                     <th className="px-4 py-3 text-right">Total</th>
-                    <th className="px-4 py-3">Date</th>
+                    <th className="px-4 py-3">Placed</th>
                     <th className="px-5 py-3">Status</th>
                   </tr>
                 </thead>
@@ -1429,56 +1546,117 @@ export function AdminDashboard({
                   {filteredOrders.length === 0 ? (
                     <tr>
                       <td colSpan={6} className="px-5 py-10 text-center text-sm text-[#52687c]">
-                        {orderFilter === 'All'
-                          ? 'No customer orders have been placed yet.'
-                          : `No ${orderFilter.toLowerCase()} orders found.`}
+                        {orderQuery.trim()
+                          ? `No orders match "${orderQuery.trim()}".`
+                          : orderFilter === 'All'
+                            ? 'No customer orders have been placed yet.'
+                            : `No ${orderFilter.toLowerCase()} orders found.`}
                       </td>
                     </tr>
                   ) : (
-                    filteredOrders.map((order) => (
-                      <tr key={order.id} className="align-top hover:bg-[#f8fbff]">
-                        <td className="px-5 py-3.5 font-mono font-semibold text-[#092035] tabular-nums">
-                          #{order.orderNumber}
-                        </td>
-                        <td className="px-4 py-3.5">
-                          <p className="font-semibold text-[#092035]">{order.customer_name}</p>
-                          <p className="text-xs text-[#52687c]">
-                            {order.customer_email} · {order.customer_phone}
-                          </p>
-                          <p className="text-xs text-[#647b91]">{order.shipping_address}</p>
-                        </td>
-                        <td className="px-4 py-3.5 text-xs leading-relaxed text-[#0c2338]">
-                          {order.items.map((item, idx) => (
-                            <div key={item.id || `${order.id}-${idx}`}>
-                              <span className="font-mono tabular-nums">{item.quantity}×</span>{' '}
-                              {item.productName}
+                    filteredOrders.map((order) => {
+                      const safeMailto = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(
+                        order.customer_email.trim(),
+                      )
+                        ? `mailto:${order.customer_email.trim()}`
+                        : null;
+                      const safeTel = buildTelUrl(order.customer_phone);
+
+                      return (
+                        <tr key={order.id} className="align-top hover:bg-[#f8fbff]">
+                          <td className="px-5 py-3.5 font-mono font-semibold text-[#092035] tabular-nums">
+                            #{order.orderNumber}
+                          </td>
+                          <td className="px-4 py-3.5">
+                            <p className="font-semibold text-[#092035]">
+                              {order.customer_name}
+                            </p>
+                            <div className="mt-1 space-y-0.5 text-xs">
+                              {safeMailto ? (
+                                <a
+                                  href={safeMailto}
+                                  className="flex items-center gap-1.5 text-[#3b5268] hover:text-[#092035] hover:underline"
+                                >
+                                  <Mail className="h-3.5 w-3.5 shrink-0 text-[#647b91]" />
+                                  <span>{order.customer_email}</span>
+                                </a>
+                              ) : (
+                                <p className="flex items-center gap-1.5 text-[#3b5268]">
+                                  <Mail className="h-3.5 w-3.5 shrink-0 text-[#647b91]" />
+                                  <span>{order.customer_email}</span>
+                                </p>
+                              )}
+                              {safeTel ? (
+                                <a
+                                  href={safeTel}
+                                  className="flex items-center gap-1.5 font-mono text-[#3b5268] hover:text-[#092035] hover:underline"
+                                >
+                                  <Phone className="h-3.5 w-3.5 shrink-0 text-[#647b91]" />
+                                  <span>{order.customer_phone}</span>
+                                </a>
+                              ) : (
+                                <p className="flex items-center gap-1.5 font-mono text-[#3b5268]">
+                                  <Phone className="h-3.5 w-3.5 shrink-0 text-[#647b91]" />
+                                  <span>{order.customer_phone}</span>
+                                </p>
+                              )}
+                              <p className="flex items-start gap-1.5 text-[#52687c]">
+                                <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#647b91]" />
+                                <span>{order.shipping_address}</span>
+                              </p>
                             </div>
-                          ))}
-                        </td>
-                        <td className="px-4 py-3.5 text-right font-mono font-semibold text-[#092035] tabular-nums">
-                          ${Number(order.total_amount).toFixed(2)}
-                        </td>
-                        <td className="px-4 py-3.5 font-mono text-xs text-[#52687c] tabular-nums">
-                          {new Date(order.created_at).toLocaleDateString()}
-                        </td>
-                        <td className="px-5 py-3.5">
-                          <select
-                            aria-label={`Update status for order ${order.orderNumber}`}
-                            value={order.status}
-                            onChange={(e) =>
-                              void handleOrderStatus(order, e.target.value as OrderStatus)
-                            }
-                            className="h-9 cursor-pointer rounded-lg border border-[#cbd9e8] bg-white px-2.5 text-xs font-semibold text-[#092035] focus:border-[#143656] focus:outline-none"
-                          >
-                            {ORDER_STATUSES.map((st) => (
-                              <option key={st} value={st}>
-                                {st}
-                              </option>
-                            ))}
-                          </select>
-                        </td>
-                      </tr>
-                    ))
+                          </td>
+                          <td className="px-4 py-3.5 text-xs leading-relaxed text-[#0c2338]">
+                            <div className="space-y-1">
+                              {order.items.map((item, idx) => (
+                                <div
+                                  key={item.id || `${order.id}-${idx}`}
+                                  className="flex items-baseline justify-between gap-4"
+                                >
+                                  <span>
+                                    <span className="font-mono font-semibold tabular-nums">
+                                      {item.quantity}×
+                                    </span>{' '}
+                                    {item.productName}{' '}
+                                    <span className="font-mono text-[11px] text-[#647b91] tabular-nums">
+                                      (${Number(item.unitPrice).toFixed(2)})
+                                    </span>
+                                  </span>
+                                  <span className="shrink-0 font-mono text-[#3b5268] tabular-nums">
+                                    ${(item.quantity * Number(item.unitPrice)).toFixed(2)}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          </td>
+                          <td className="px-4 py-3.5 text-right font-mono font-semibold text-[#092035] tabular-nums">
+                            ${Number(order.total_amount).toFixed(2)}
+                          </td>
+                          <td className="px-4 py-3.5 font-mono text-xs whitespace-nowrap text-[#52687c] tabular-nums">
+                            {new Date(order.created_at).toLocaleString([], {
+                              dateStyle: 'medium',
+                              timeStyle: 'short',
+                            })}
+                          </td>
+                          <td className="px-5 py-3.5">
+                            <select
+                              aria-label={`Update status for order ${order.orderNumber}`}
+                              value={order.status}
+                              onChange={(e) =>
+                                void handleOrderStatus(order, e.target.value as OrderStatus)
+                              }
+                              className="h-9 cursor-pointer rounded-lg border border-[#cbd9e8] bg-white px-2.5 text-xs font-semibold text-[#092035] focus:border-[#143656] focus:outline-none"
+                            >
+                              {ORDER_STATUSES.map((st) => (
+                                <option key={st} value={st}>
+                                  {st}
+                                </option>
+                              ))}
+                            </select>
+                          </td>
+                        </tr>
+                      );
+                    })
                   )}
                 </tbody>
               </table>

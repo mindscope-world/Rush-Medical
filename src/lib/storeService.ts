@@ -398,6 +398,9 @@ export async function createCustomerOrder(input: {
   if (!Number.isFinite(totalAmount) || totalAmount <= 0) {
     throw new Error('Order total must be greater than $0.');
   }
+  if (totalAmount > 100000) {
+    throw new Error('Order total exceeds the $100,000 online checkout limit.');
+  }
 
   const orderId = generateSafeId('ord');
   const orderNumber = `RM-${Math.floor(1000 + Math.random() * 9000)}`;
@@ -433,36 +436,55 @@ export async function createCustomerOrder(input: {
   }
 }
 
+function mapOrderDoc(d: QueryDocumentSnapshot): Order {
+  const data = d.data();
+  const rawItems = Array.isArray(data.items) ? data.items : [];
+  return {
+    id: d.id,
+    orderNumber: String(data.orderNumber || d.id.slice(0, 8).toUpperCase()),
+    customer_name: String(data.customer_name || ''),
+    customer_email: String(data.customer_email || ''),
+    customer_phone: String(data.customer_phone || ''),
+    shipping_address: String(data.shipping_address || ''),
+    total_amount: Number(data.total_amount || 0),
+    status: (data.status as OrderStatus) || 'Pending',
+    created_at: timestampToIso(data.createdAt),
+    items: rawItems.map((it: Record<string, unknown>, idx: number) => ({
+      id: `${d.id}-${idx}`,
+      productId: String(it.productId || ''),
+      productName: String(it.productName || ''),
+      unitPrice: Number(it.unitPrice || 0),
+      quantity: Number(it.quantity || 1),
+    })),
+  };
+}
+
 export async function listOrders(): Promise<Order[]> {
   const path = 'orders';
   try {
-    const q = query(collection(db, path), orderBy('createdAt', 'desc'), limit(200));
-    const snap = await getDocs(q);
-    return snap.docs.map((d) => {
-      const data = d.data();
-      const rawItems = Array.isArray(data.items) ? data.items : [];
-      return {
-        id: d.id,
-        orderNumber: String(data.orderNumber || d.id.slice(0, 8).toUpperCase()),
-        customer_name: String(data.customer_name || ''),
-        customer_email: String(data.customer_email || ''),
-        customer_phone: String(data.customer_phone || ''),
-        shipping_address: String(data.shipping_address || ''),
-        total_amount: Number(data.total_amount || 0),
-        status: (data.status as OrderStatus) || 'Pending',
-        created_at: timestampToIso(data.createdAt),
-        items: rawItems.map((it: Record<string, unknown>, idx: number) => ({
-          id: `${d.id}-${idx}`,
-          productId: String(it.productId || ''),
-          productName: String(it.productName || ''),
-          unitPrice: Number(it.unitPrice || 0),
-          quantity: Number(it.quantity || 1),
-        })),
-      };
-    });
+    const q = query(collection(db, path), orderBy('createdAt', 'desc'), limit(250));
+    const snap = await getDocsFromServer(q);
+    return snap.docs.map(mapOrderDoc);
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
   }
+}
+
+export function subscribeOrders(
+  onData: (orders: Order[]) => void,
+  onError?: (error: unknown) => void,
+): Unsubscribe {
+  const q = query(collection(db, 'orders'), orderBy('createdAt', 'desc'), limit(250));
+  return onSnapshot(
+    q,
+    (snap) => {
+      onData(snap.docs.map(mapOrderDoc));
+    },
+    (error) => {
+      console.error('Firestore orders subscription error:', error);
+      onError?.(error);
+    },
+  );
 }
 
 export async function updateOrderStatus(

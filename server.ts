@@ -194,6 +194,68 @@ app.get('/api/uploads/:filename', (req, res) => {
   res.sendFile(resolved);
 });
 
+const SAFE_MEDIA_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
+
+app.get('/api/media/:id', async (req, res) => {
+  const mediaId = req.params.id || '';
+  if (!SAFE_MEDIA_ID_RE.test(mediaId)) {
+    res.status(400).json({ error: 'Invalid media ID.' });
+    return;
+  }
+
+  const docUrl =
+    `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(FIREBASE_PROJECT_ID)}` +
+    `/databases/${encodeURIComponent(FIRESTORE_DATABASE_ID)}` +
+    `/documents/media/${encodeURIComponent(mediaId)}`;
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 8000);
+  try {
+    const fsRes = await fetch(docUrl, { signal: controller.signal });
+    if (fsRes.status === 404) {
+      res.status(404).json({ error: 'Image not found.' });
+      return;
+    }
+    if (!fsRes.ok) {
+      res.status(502).json({ error: 'Unable to load image right now.' });
+      return;
+    }
+
+    const docData = (await fsRes.json()) as {
+      fields?: {
+        mimeType?: { stringValue?: string };
+        dataUrl?: { stringValue?: string };
+      };
+    };
+    const mimeType = docData.fields?.mimeType?.stringValue || '';
+    const dataUrl = docData.fields?.dataUrl?.stringValue || '';
+
+    const match = /^data:(image\/(?:png|jpeg|webp|gif));base64,([A-Za-z0-9+/=]+)$/.exec(
+      dataUrl,
+    );
+    if (!match || (mimeType && match[1] !== mimeType)) {
+      res.status(404).json({ error: 'Image data invalid.' });
+      return;
+    }
+
+    const resolvedMime = match[1];
+    const buffer = Buffer.from(match[2], 'base64');
+    if (buffer.length < 12 || !verifyImageMagicBytes(buffer, resolvedMime)) {
+      res.status(404).json({ error: 'Image format mismatch.' });
+      return;
+    }
+
+    res.setHeader('Content-Type', resolvedMime);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    res.send(buffer);
+  } catch {
+    res.status(502).json({ error: 'Unable to reach media storage.' });
+  } finally {
+    clearTimeout(timeout);
+  }
+});
+
 // ==================== PROTECTED ADMIN MEDIA ROUTES ====================
 
 app.post('/api/admin/uploads', requireFirebaseAdmin, (req, res) => {

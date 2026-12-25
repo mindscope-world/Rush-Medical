@@ -8,6 +8,7 @@ interface BottleVisualProps {
   imageUrl?: string | null;
   className?: string;
   compact?: boolean;
+  onImageError?: () => void;
 }
 
 function isSafeImageSrc(url?: string | null): string | null {
@@ -32,6 +33,7 @@ export function BottleVisual({
   imageUrl,
   className = '',
   compact = false,
+  onImageError,
 }: BottleVisualProps) {
   const [imgFailed, setImgFailed] = useState(false);
   const safeSrc = isSafeImageSrc(imageUrl);
@@ -47,7 +49,10 @@ export function BottleVisual({
         src={safeSrc}
         alt={`${name} product`}
         referrerPolicy="no-referrer"
-        onError={() => setImgFailed(true)}
+        onError={() => {
+          setImgFailed(true);
+          onImageError?.();
+        }}
         className={`h-full w-full object-cover object-center ${className}`}
       />
     );

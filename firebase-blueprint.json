@@ -172,11 +172,11 @@
       "properties": {
         "hero_image_url": {
           "type": "string",
-          "maxLength": 500
+          "maxLength": 2000
         },
         "lab_banner_image_url": {
           "type": "string",
-          "maxLength": 500
+          "maxLength": 2000
         },
         "content": {
           "type": "object"
@@ -191,6 +191,41 @@
         }
       },
       "required": ["hero_image_url", "lab_banner_image_url", "content", "updatedAt", "updatedBy"]
+    },
+    "MediaAsset": {
+      "title": "MediaAsset",
+      "description": "Compressed uploaded image stored persistently in Cloud Firestore (served via /api/media/:id).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "mimeType": {
+          "type": "string",
+          "enum": ["image/png", "image/jpeg", "image/webp", "image/gif"]
+        },
+        "dataUrl": { "type": "string", "maxLength": 750000 },
+        "sizeBytes": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "maxLength": 120 }
+      },
+      "required": ["id", "mimeType", "dataUrl", "sizeBytes", "createdAt", "createdBy"]
+    },
+    "MediaMeta": {
+      "title": "MediaMeta",
+      "description": "Lightweight admin gallery index entry for a stored MediaAsset.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "mimeType": {
+          "type": "string",
+          "enum": ["image/png", "image/jpeg", "image/webp", "image/gif"]
+        },
+        "label": { "type": "string", "maxLength": 120 },
+        "url": { "type": "string", "maxLength": 200 },
+        "sizeBytes": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "maxLength": 120 }
+      },
+      "required": ["id", "mimeType", "label", "url", "sizeBytes", "createdAt", "createdBy"]
     }
   },
   "firestore": {
@@ -209,6 +244,14 @@
     "/settings/{settingId}": {
       "schema": { "$ref": "#/entities/StorefrontSettings" },
       "description": "Public storefront images, site copy, and WhatsApp/Telegram contact settings."
+    },
+    "/media/{mediaId}": {
+      "schema": { "$ref": "#/entities/MediaAsset" },
+      "description": "Persistent compressed product and banner images (public get by ID, admin create/delete)."
+    },
+    "/media_meta/{mediaId}": {
+      "schema": { "$ref": "#/entities/MediaMeta" },
+      "description": "Admin-only lightweight index of uploaded cloud media assets."
     }
   }
 }

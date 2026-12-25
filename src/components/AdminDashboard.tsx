@@ -54,11 +54,14 @@ import {
 import {
   DEFAULT_HERO_IMAGE,
   DEFAULT_LAB_BANNER_IMAGE,
+  deleteCloudMedia,
   fetchProducts,
   fetchStoreSettings,
   listAdmins,
+  listCloudMediaMeta,
   listOrders,
   removeProduct,
+  saveCloudMedia,
   saveProduct,
   saveStoreSettings,
   seedStarterProducts,
@@ -233,6 +236,11 @@ export function AdminDashboard({
   const [deleteTarget, setDeleteTarget] = useState<Product | null>(null);
   const [deleting, setDeleting] = useState(false);
 
+  // Track missing/broken images so legacy lost uploads are surfaced clearly
+  const [brokenProductImages, setBrokenProductImages] = useState<Record<string, boolean>>({});
+  const [brokenHeroImage, setBrokenHeroImage] = useState(false);
+  const [brokenBannerImage, setBrokenBannerImage] = useState(false);
+
   const checkAdminRole = useCallback(async (currentUser: User | null) => {
     if (!currentUser || !currentUser.emailVerified) {
       setIsAdmin(false);
@@ -279,18 +287,26 @@ export function AdminDashboard({
     setDataLoading(true);
     setDataError(null);
     try {
-      const [prodsRes, ordersRes, settingsRes, adminsRes, assetsRes] =
+      const [prodsRes, ordersRes, settingsRes, adminsRes, serverAssetsRes, cloudAssetsRes] =
         await Promise.all([
           fetchProducts(),
           listOrders(),
           fetchStoreSettings(),
           listAdmins(),
           mediaFetch('/api/admin/assets').catch(() => [] as MediaAsset[]),
+          listCloudMediaMeta(),
         ]);
       setProducts(prodsRes);
       setOrders(ordersRes);
       setAdmins(adminsRes);
-      setAssets(assetsRes as MediaAsset[]);
+      const studioAssets = (serverAssetsRes as MediaAsset[]).filter(
+        (a) => a.source === 'studio',
+      );
+      const mergedAssets: MediaAsset[] = [...cloudAssetsRes, ...studioAssets];
+      setAssets(mergedAssets);
+      setBrokenProductImages({});
+      setBrokenHeroImage(false);
+      setBrokenBannerImage(false);
       setHeroImageDraft(settingsRes.hero_image_url || DEFAULT_HERO_IMAGE);
       setBannerImageDraft(settingsRes.lab_banner_image_url || DEFAULT_LAB_BANNER_IMAGE);
       const normalized = normalizeSiteContent(settingsRes.content);
@@ -534,6 +550,12 @@ export function AdminDashboard({
     try {
       if (productForm.id !== null) {
         await saveProduct(payload, productForm.id);
+        setBrokenProductImages((prev) => {
+          if (!prev[productForm.id!]) return prev;
+          const next = { ...prev };
+          delete next[productForm.id!];
+          return next;
+        });
         setNotice(`Updated ${productForm.name} in your cloud catalog.`);
       } else {
         await saveProduct(payload, null);
@@ -638,22 +660,37 @@ export function AdminDashboard({
     }
   }
 
-  async function handleUploadImage(dataUrl: string): Promise<string> {
-    const res = (await mediaFetch('/api/admin/uploads', {
-      method: 'POST',
-      body: JSON.stringify({ dataUrl }),
-    })) as { url: string };
-    const nextAssets = (await mediaFetch('/api/admin/assets')) as MediaAsset[];
-    setAssets(nextAssets);
-    return res.url;
+  const refreshAssets = useCallback(async () => {
+    const [serverAssetsRes, cloudAssetsRes] = await Promise.all([
+      mediaFetch('/api/admin/assets').catch(() => [] as MediaAsset[]),
+      listCloudMediaMeta(),
+    ]);
+    const studioAssets = (serverAssetsRes as MediaAsset[]).filter(
+      (a) => a.source === 'studio',
+    );
+    setAssets([...cloudAssetsRes, ...studioAssets]);
+  }, [mediaFetch]);
+
+  async function handleUploadImage(dataUrl: string, label?: string): Promise<string> {
+    if (!user?.email) throw new Error('Please sign in first.');
+    const saved = await saveCloudMedia({
+      dataUrl,
+      label,
+      createdByEmail: user.email,
+    });
+    await refreshAssets();
+    return saved.url;
   }
 
   async function handleDeleteAsset(filename: string): Promise<void> {
-    await mediaFetch(`/api/admin/uploads/${encodeURIComponent(filename)}`, {
-      method: 'DELETE',
-    });
-    const nextAssets = (await mediaFetch('/api/admin/assets')) as MediaAsset[];
-    setAssets(nextAssets);
+    if (filename.startsWith('img-')) {
+      await deleteCloudMedia(filename);
+    } else {
+      await mediaFetch(`/api/admin/uploads/${encodeURIComponent(filename)}`, {
+        method: 'DELETE',
+      });
+    }
+    await refreshAssets();
     setNotice('Deleted uploaded image.');
   }
 
@@ -733,6 +770,14 @@ export function AdminDashboard({
         (r) => r.active && r.telegram_connected && Boolean(r.chat_id.trim()),
       ),
     [savedContent.telegram_sales_reps],
+  );
+
+  const missingImageProducts = useMemo(
+    () =>
+      products.filter(
+        (p) => Boolean(p.image_url && brokenProductImages[p.id]),
+      ),
+    [products, brokenProductImages],
   );
 
   const filteredProducts = useMemo(() => {
@@ -1269,6 +1314,19 @@ export function AdminDashboard({
               </div>
             </div>
 
+            {missingImageProducts.length > 0 && (
+              <div className="border-b border-[#fde68a] bg-[#fffbeb] px-4 py-3 text-xs leading-relaxed text-[#92400e] sm:px-5">
+                <strong className="font-semibold">
+                  {missingImageProducts.length}{' '}
+                  {missingImageProducts.length === 1 ? 'product has a' : 'products have'}{' '}
+                  missing photo
+                </strong>{' '}
+                (from older temporary server uploads that were cleared on restart). Open any
+                flagged product to re-upload — all new image uploads are now saved permanently
+                to the cloud and will survive reloads and redeployments.
+              </div>
+            )}
+
             {!dataLoading && products.length === 0 && (
               <div className="flex flex-col items-center justify-between gap-3 border-b border-[#e4ecf4] bg-[#f4f8fc] px-4 py-4 sm:flex-row sm:px-5">
                 <p className="text-sm text-[#364f66]">
@@ -1316,6 +1374,11 @@ export function AdminDashboard({
                           capColor={p.cap_color}
                           imageUrl={p.image_url}
                           compact
+                          onImageError={() =>
+                            setBrokenProductImages((prev) =>
+                              prev[p.id] ? prev : { ...prev, [p.id]: true },
+                            )
+                          }
                         />
                         <span className="absolute right-0.5 bottom-0.5 flex h-5 w-5 items-center justify-center rounded bg-[#092035]/80 text-white">
                           <Camera className="h-3 w-3" />
@@ -1328,6 +1391,11 @@ export function AdminDashboard({
                             ${Number(p.price).toFixed(2)}
                           </span>
                         </div>
+                        {p.image_url && brokenProductImages[p.id] && (
+                          <p className="mt-0.5 text-[11px] font-semibold text-[#b45309]">
+                            Missing photo — tap Edit to re-upload
+                          </p>
+                        )}
                         <p className="mt-0.5 text-xs text-[#52687c]">
                           <span className="font-medium text-[#0c2338]">{p.badge}</span> · {p.sub}
                         </p>
@@ -1417,12 +1485,26 @@ export function AdminDashboard({
                                 capColor={p.cap_color}
                                 imageUrl={p.image_url}
                                 compact
+                                onImageError={() =>
+                                  setBrokenProductImages((prev) =>
+                                    prev[p.id] ? prev : { ...prev, [p.id]: true },
+                                  )
+                                }
                               />
                               <span className="absolute inset-0 flex items-center justify-center bg-[#092035]/55 text-white opacity-0 transition-opacity group-hover:opacity-100">
                                 <Camera className="h-3.5 w-3.5" />
                               </span>
                             </button>
-                            <span className="font-semibold text-[#092035]">{p.name}</span>
+                            <div className="min-w-0">
+                              <span className="block font-semibold text-[#092035]">
+                                {p.name}
+                              </span>
+                              {p.image_url && brokenProductImages[p.id] && (
+                                <span className="block text-[11px] font-semibold text-[#b45309]">
+                                  Missing photo — click to re-upload
+                                </span>
+                              )}
+                            </div>
                           </div>
                         </td>
                         <td className="px-4 py-3 text-[#52687c]">
@@ -1922,15 +2004,33 @@ export function AdminDashboard({
                     src={heroImageDraft || DEFAULT_HERO_IMAGE}
                     alt="Hero showcase preview"
                     referrerPolicy="no-referrer"
+                    onLoad={(e) => {
+                      const expected = heroImageDraft || DEFAULT_HERO_IMAGE;
+                      if (e.currentTarget.getAttribute('src') === expected) {
+                        setBrokenHeroImage(false);
+                      }
+                    }}
                     onError={(e) => {
-                      e.currentTarget.src = DEFAULT_HERO_IMAGE;
+                      setBrokenHeroImage(true);
+                      if (e.currentTarget.getAttribute('src') !== DEFAULT_HERO_IMAGE) {
+                        e.currentTarget.src = DEFAULT_HERO_IMAGE;
+                      }
                     }}
                     className="h-full w-full object-cover object-center"
                   />
                 </div>
+                {brokenHeroImage && (
+                  <p className="mb-3 rounded-lg bg-[#fffbeb] px-3 py-2 text-xs font-medium text-[#92400e]">
+                    Your previous hero upload could not be loaded (temporary storage was
+                    cleared). Re-upload below to save it permanently in the cloud.
+                  </p>
+                )}
                 <ImagePicker
                   value={heroImageDraft}
-                  onChange={setHeroImageDraft}
+                  onChange={(url) => {
+                    setBrokenHeroImage(false);
+                    setHeroImageDraft(url);
+                  }}
                   assets={assets}
                   onUploadFile={handleUploadImage}
                   onDeleteAsset={handleDeleteAsset}
@@ -1951,15 +2051,33 @@ export function AdminDashboard({
                     src={bannerImageDraft || DEFAULT_LAB_BANNER_IMAGE}
                     alt="Lab quality banner preview"
                     referrerPolicy="no-referrer"
+                    onLoad={(e) => {
+                      const expected = bannerImageDraft || DEFAULT_LAB_BANNER_IMAGE;
+                      if (e.currentTarget.getAttribute('src') === expected) {
+                        setBrokenBannerImage(false);
+                      }
+                    }}
                     onError={(e) => {
-                      e.currentTarget.src = DEFAULT_LAB_BANNER_IMAGE;
+                      setBrokenBannerImage(true);
+                      if (e.currentTarget.getAttribute('src') !== DEFAULT_LAB_BANNER_IMAGE) {
+                        e.currentTarget.src = DEFAULT_LAB_BANNER_IMAGE;
+                      }
                     }}
                     className="h-full w-full object-cover object-center"
                   />
                 </div>
+                {brokenBannerImage && (
+                  <p className="mb-3 rounded-lg bg-[#fffbeb] px-3 py-2 text-xs font-medium text-[#92400e]">
+                    Your previous banner upload could not be loaded (temporary storage was
+                    cleared). Re-upload below to save it permanently in the cloud.
+                  </p>
+                )}
                 <ImagePicker
                   value={bannerImageDraft}
-                  onChange={setBannerImageDraft}
+                  onChange={(url) => {
+                    setBrokenBannerImage(false);
+                    setBannerImageDraft(url);
+                  }}
                   assets={assets}
                   onUploadFile={handleUploadImage}
                   onDeleteAsset={handleDeleteAsset}

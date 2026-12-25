@@ -31,6 +31,7 @@ import {
 } from './siteContent.ts';
 import type {
   AdminMember,
+  MediaAsset,
   Order,
   OrderItem,
   OrderReceipt,
@@ -125,12 +126,12 @@ function sanitizeImageUrlInput(raw: string | null | undefined): string | null {
   const trimmed = raw.trim();
   if (!trimmed) return null;
   if (trimmed.startsWith('/') && !trimmed.startsWith('//')) {
-    return trimmed.slice(0, 500);
+    return trimmed.slice(0, 2000);
   }
   try {
     const parsed = new URL(trimmed);
     if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
-      return parsed.toString().slice(0, 500);
+      return parsed.toString().slice(0, 2000);
     }
   } catch {
     return null;
@@ -159,7 +160,7 @@ function mapProductDoc(d: QueryDocumentSnapshot): Product {
 export async function fetchProducts(): Promise<Product[]> {
   const path = 'products';
   try {
-    const q = query(collection(db, path), orderBy('name', 'asc'), limit(250));
+    const q = query(collection(db, path), orderBy('name', 'asc'), limit(500));
     const snap = await getDocsFromServer(q);
     return snap.docs.map(mapProductDoc);
   } catch (error) {
@@ -171,7 +172,7 @@ export function subscribeProducts(
   onData: (products: Product[]) => void,
   onError?: (error: unknown) => void,
 ): Unsubscribe {
-  const q = query(collection(db, 'products'), orderBy('name', 'asc'), limit(250));
+  const q = query(collection(db, 'products'), orderBy('name', 'asc'), limit(500));
   return onSnapshot(
     q,
     (snap) => {
@@ -767,5 +768,91 @@ export async function deleteTelegramInviteDoc(tokenHash: string): Promise<void> 
     await deleteDoc(doc(db, 'telegram_invites', tokenHash));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+// ==================== PERSISTENT CLOUD MEDIA ====================
+
+export async function saveCloudMedia(input: {
+  dataUrl: string;
+  label?: string;
+  createdByEmail: string;
+}): Promise<{ id: string; url: string; mimeType: string; sizeBytes: number }> {
+  const dataUrl = input.dataUrl.trim();
+  const match = /^data:(image\/(?:png|jpeg|webp|gif));base64,([A-Za-z0-9+/=]+)$/.exec(
+    dataUrl,
+  );
+  if (!match) {
+    throw new Error('Upload a valid PNG, JPEG, WebP, or GIF image.');
+  }
+  const mimeType = match[1];
+  const base64Body = match[2];
+  const padding = base64Body.endsWith('==') ? 2 : base64Body.endsWith('=') ? 1 : 0;
+  const sizeBytes = Math.floor((base64Body.length * 3) / 4) - padding;
+
+  if (dataUrl.length > 750000 || sizeBytes < 12 || sizeBytes > 560000) {
+    throw new Error('Compressed image is still too large. Choose a smaller photo.');
+  }
+
+  const id = generateSafeId('img');
+  const url = `/api/media/${id}`;
+  const cleanLabel = (input.label?.trim() || 'Uploaded image').slice(0, 120);
+  const createdBy = input.createdByEmail.trim().toLowerCase().slice(0, 120);
+
+  try {
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'media', id), {
+      id,
+      mimeType,
+      dataUrl,
+      sizeBytes,
+      createdAt: serverTimestamp(),
+      createdBy,
+    });
+    batch.set(doc(db, 'media_meta', id), {
+      id,
+      mimeType,
+      label: cleanLabel,
+      url,
+      sizeBytes,
+      createdAt: serverTimestamp(),
+      createdBy,
+    });
+    await batch.commit();
+    return { id, url, mimeType, sizeBytes };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `media/${id}`);
+  }
+}
+
+export async function listCloudMediaMeta(): Promise<MediaAsset[]> {
+  const path = 'media_meta';
+  try {
+    const q = query(collection(db, path), orderBy('createdAt', 'desc'), limit(100));
+    const snap = await getDocsFromServer(q);
+    return snap.docs.map((d) => {
+      const data = d.data();
+      return {
+        url: String(data.url || `/api/media/${d.id}`),
+        label: String(data.label || 'Uploaded image'),
+        source: 'upload' as const,
+        filename: d.id,
+      };
+    });
+  } catch (error) {
+    console.error('Could not load cloud media gallery:', error);
+    return [];
+  }
+}
+
+export async function deleteCloudMedia(mediaId: string): Promise<void> {
+  if (!/^[a-zA-Z0-9_-]{1,128}$/.test(mediaId)) return;
+  try {
+    const batch = writeBatch(db);
+    batch.delete(doc(db, 'media', mediaId));
+    batch.delete(doc(db, 'media_meta', mediaId));
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `media/${mediaId}`);
   }
 }

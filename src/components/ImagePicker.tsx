@@ -3,17 +3,83 @@ import { Image as ImageIcon, RotateCcw, Trash2, Upload } from 'lucide-react';
 import type { MediaAsset } from '../types.ts';
 
 const ACCEPTED_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
-const MAX_FILE_BYTES = 4 * 1024 * 1024;
+const MAX_INPUT_BYTES = 10 * 1024 * 1024;
+const MAX_CLOUD_DATA_URL_CHARS = 680000;
 
 interface ImagePickerProps {
   value: string;
   onChange: (nextUrl: string) => void;
   assets: MediaAsset[];
-  onUploadFile: (dataUrl: string) => Promise<string>;
+  onUploadFile: (dataUrl: string, label?: string) => Promise<string>;
   onDeleteAsset?: (filename: string) => Promise<void>;
   resetLabel?: string;
   resetValue?: string;
   urlPlaceholder?: string;
+}
+
+function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        resolve(reader.result);
+      } else {
+        reject(new Error('Could not read file.'));
+      }
+    };
+    reader.onerror = () => reject(new Error('Could not read file.'));
+    reader.readAsDataURL(file);
+  });
+}
+
+async function compressImageForCloud(file: File): Promise<string> {
+  const originalDataUrl = await readFileAsDataUrl(file);
+  // Preserve small PNG/JPEG/WebP/GIF directly when already well under Firestore doc budget
+  if (file.type === 'image/gif') {
+    if (originalDataUrl.length <= MAX_CLOUD_DATA_URL_CHARS) return originalDataUrl;
+    throw new Error('GIF is too large for permanent cloud storage (max ~480 KB). Convert to PNG, JPEG, or WebP.');
+  }
+  if (originalDataUrl.length <= 280000) {
+    return originalDataUrl;
+  }
+
+  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const el = new Image();
+    el.onload = () => resolve(el);
+    el.onerror = () => reject(new Error('Could not decode selected image.'));
+    el.src = originalDataUrl;
+  });
+
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return originalDataUrl;
+
+  const dimensionSteps = [1000, 820, 640];
+  const qualitySteps = [0.85, 0.72, 0.58, 0.45];
+
+  for (const maxEdge of dimensionSteps) {
+    const scale = Math.min(1, maxEdge / Math.max(img.width, img.height, 1));
+    canvas.width = Math.max(1, Math.round(img.width * scale));
+    canvas.height = Math.max(1, Math.round(img.height * scale));
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    // Use white fill when falling back to JPEG so transparent PNGs never turn black
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+
+    for (const q of qualitySteps) {
+      const webpUrl = canvas.toDataURL('image/webp', q);
+      if (webpUrl.startsWith('data:image/webp;') && webpUrl.length <= MAX_CLOUD_DATA_URL_CHARS) {
+        return webpUrl;
+      }
+      const jpegUrl = canvas.toDataURL('image/jpeg', q);
+      if (jpegUrl.length <= MAX_CLOUD_DATA_URL_CHARS) {
+        return jpegUrl;
+      }
+    }
+  }
+
+  throw new Error('Image is still too large after compression. Choose a simpler or smaller photo.');
 }
 
 export function ImagePicker({
@@ -41,27 +107,16 @@ export function ImagePicker({
       setError('Choose a PNG, JPEG, WebP, or GIF image.');
       return;
     }
-    if (file.size > MAX_FILE_BYTES) {
-      setError('Image must be 4 MB or smaller.');
+    if (file.size > MAX_INPUT_BYTES) {
+      setError('Image must be 10 MB or smaller.');
       return;
     }
 
     setUploading(true);
     try {
-      const dataUrl = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => {
-          if (typeof reader.result === 'string') {
-            resolve(reader.result);
-          } else {
-            reject(new Error('Could not read file.'));
-          }
-        };
-        reader.onerror = () => reject(new Error('Could not read file.'));
-        reader.readAsDataURL(file);
-      });
-
-      const uploadedUrl = await onUploadFile(dataUrl);
+      const optimizedDataUrl = await compressImageForCloud(file);
+      const cleanLabel = file.name.replace(/\.[^.]+$/, '').slice(0, 80) || 'Uploaded image';
+      const uploadedUrl = await onUploadFile(optimizedDataUrl, cleanLabel);
       onChange(uploadedUrl);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Upload failed.');
@@ -85,7 +140,7 @@ export function ImagePicker({
     setDeletingFile(filename);
     try {
       await onDeleteAsset(filename);
-      if (value === `/api/uploads/${filename}`) {
+      if (value === `/api/uploads/${filename}` || value === `/api/media/${filename}`) {
         onChange(resetValue);
       }
     } catch (err) {

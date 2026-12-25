@@ -41,7 +41,7 @@ service cloud.firestore {
 
     function isSafeImageUrl(url) {
       return url is string
-        && url.size() <= 500
+        && url.size() <= 2000
         && (
           url == ''
           || url.matches('^/[^/].*$')
@@ -294,6 +294,65 @@ service cloud.firestore {
         ]);
 
       allow delete: if isAdmin();
+    }
+
+    // ==================== PERSISTENT CLOUD MEDIA ====================
+    function isValidMedia(data, docId) {
+      return data.keys().hasAll(['id', 'mimeType', 'dataUrl', 'sizeBytes', 'createdAt', 'createdBy'])
+        && data.keys().hasOnly(['id', 'mimeType', 'dataUrl', 'sizeBytes', 'createdAt', 'createdBy'])
+        && data.id == docId
+        && data.mimeType in ['image/png', 'image/jpeg', 'image/webp', 'image/gif']
+        && data.dataUrl is string
+        && data.dataUrl.size() >= 30
+        && data.dataUrl.size() <= 750000
+        && data.dataUrl.matches('^data:image/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$')
+        && data.sizeBytes is int
+        && data.sizeBytes >= 12
+        && data.sizeBytes <= 560000
+        && data.createdAt is timestamp
+        && data.createdBy is string && data.createdBy.size() >= 3 && data.createdBy.size() <= 120;
+    }
+
+    function isValidMediaMeta(data, docId) {
+      return data.keys().hasAll(['id', 'mimeType', 'label', 'url', 'sizeBytes', 'createdAt', 'createdBy'])
+        && data.keys().hasOnly(['id', 'mimeType', 'label', 'url', 'sizeBytes', 'createdAt', 'createdBy'])
+        && data.id == docId
+        && data.mimeType in ['image/png', 'image/jpeg', 'image/webp', 'image/gif']
+        && data.label is string && data.label.size() >= 1 && data.label.size() <= 120
+        && data.url == '/api/media/' + docId
+        && data.sizeBytes is int
+        && data.sizeBytes >= 12
+        && data.sizeBytes <= 560000
+        && data.createdAt is timestamp
+        && data.createdBy is string && data.createdBy.size() >= 3 && data.createdBy.size() <= 120;
+    }
+
+    match /media/{mediaId} {
+      allow get: if isValidId(mediaId);
+      allow list: if false;
+
+      allow create: if isValidId(mediaId)
+        && isAdmin()
+        && isValidMedia(incoming(), mediaId)
+        && incoming().createdAt == request.time
+        && incoming().createdBy == userEmailLower();
+
+      allow update: if false;
+      allow delete: if isValidId(mediaId) && isAdmin();
+    }
+
+    match /media_meta/{mediaId} {
+      allow get: if isValidId(mediaId) && isAdmin();
+      allow list: if isAdmin();
+
+      allow create: if isValidId(mediaId)
+        && isAdmin()
+        && isValidMediaMeta(incoming(), mediaId)
+        && incoming().createdAt == request.time
+        && incoming().createdBy == userEmailLower();
+
+      allow update: if false;
+      allow delete: if isValidId(mediaId) && isAdmin();
     }
   }
 }

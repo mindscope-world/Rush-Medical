@@ -31,12 +31,14 @@ import {
 import type {
   AdminMember,
   AdminStats,
+  CertificateOfAnalysis,
   MediaAsset,
   Order,
   OrderStatus,
   Product,
 } from '../types.ts';
 import { BottleVisual } from './BottleVisual.tsx';
+import { CoaAdminPanel } from './CoaAdminPanel.tsx';
 import { ContactSettingsPanel } from './ContactSettingsPanel.tsx';
 import { ImagePicker } from './ImagePicker.tsx';
 import { PdfImportModal } from './PdfImportModal.tsx';
@@ -59,12 +61,14 @@ import {
   fetchStoreSettings,
   listAdmins,
   listCloudMediaMeta,
+  listCoas,
   listOrders,
   removeProduct,
   saveCloudMedia,
   saveProduct,
   saveStoreSettings,
   seedStarterProducts,
+  subscribeCoas,
   subscribeOrders,
   subscribeProducts,
   updateOrderStatus,
@@ -200,10 +204,11 @@ export function AdminDashboard({
 
   // Dashboard state
   const [activeTab, setActiveTab] = useState<
-    'products' | 'orders' | 'images' | 'contact' | 'content' | 'admins'
+    'products' | 'orders' | 'coas' | 'images' | 'contact' | 'content' | 'admins'
   >('products');
   const [products, setProducts] = useState<Product[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
+  const [coas, setCoas] = useState<CertificateOfAnalysis[]>([]);
   const [admins, setAdmins] = useState<AdminMember[]>([]);
   const [assets, setAssets] = useState<MediaAsset[]>([]);
   const [heroImageDraft, setHeroImageDraft] = useState(DEFAULT_HERO_IMAGE);
@@ -287,17 +292,26 @@ export function AdminDashboard({
     setDataLoading(true);
     setDataError(null);
     try {
-      const [prodsRes, ordersRes, settingsRes, adminsRes, serverAssetsRes, cloudAssetsRes] =
-        await Promise.all([
-          fetchProducts(),
-          listOrders(),
-          fetchStoreSettings(),
-          listAdmins(),
-          mediaFetch('/api/admin/assets').catch(() => [] as MediaAsset[]),
-          listCloudMediaMeta(),
-        ]);
+      const [
+        prodsRes,
+        ordersRes,
+        coasRes,
+        settingsRes,
+        adminsRes,
+        serverAssetsRes,
+        cloudAssetsRes,
+      ] = await Promise.all([
+        fetchProducts(),
+        listOrders(),
+        listCoas(),
+        fetchStoreSettings(),
+        listAdmins(),
+        mediaFetch('/api/admin/assets').catch(() => [] as MediaAsset[]),
+        listCloudMediaMeta(),
+      ]);
       setProducts(prodsRes);
       setOrders(ordersRes);
+      setCoas(coasRes);
       setAdmins(adminsRes);
       const studioAssets = (serverAssetsRes as MediaAsset[]).filter(
         (a) => a.source === 'studio',
@@ -351,9 +365,18 @@ export function AdminDashboard({
         setDataError(formatReadableError(err, 'Unable to sync orders.'));
       },
     );
+    const unsubscribeCoas = subscribeCoas(
+      (nextCoas) => {
+        setCoas(nextCoas);
+      },
+      (err) => {
+        setDataError(formatReadableError(err, 'Unable to sync Certificates of Analysis.'));
+      },
+    );
     return () => {
       unsubscribeProducts();
       unsubscribeOrders();
+      unsubscribeCoas();
     };
   }, [user, isAdmin, loadDashboard]);
 
@@ -1248,6 +1271,7 @@ export function AdminDashboard({
                     ? `Customer Orders (${stats.pendingOrders})`
                     : 'Customer Orders',
                 ],
+                ['coas', 'Certificates of Analysis'],
                 ['images', 'Storefront Images'],
                 ['contact', 'Contact'],
                 ['content', 'Site Content'],
@@ -1990,6 +2014,15 @@ export function AdminDashboard({
               </table>
             </div>
           </section>
+        ) : activeTab === 'coas' ? (
+          /* CERTIFICATES OF ANALYSIS TAB */
+          <CoaAdminPanel
+            coas={coas}
+            products={products}
+            adminEmail={user.email || ''}
+            onNotice={setNotice}
+            onError={(msg) => setDataError(msg)}
+          />
         ) : activeTab === 'images' ? (
           /* STOREFRONT IMAGES TAB */
           <section className="space-y-6">

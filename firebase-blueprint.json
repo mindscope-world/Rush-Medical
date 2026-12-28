@@ -226,6 +226,59 @@
         "createdBy": { "type": "string", "maxLength": 120 }
       },
       "required": ["id", "mimeType", "label", "url", "sizeBytes", "createdAt", "createdBy"]
+    },
+    "CertificateOfAnalysis": {
+      "title": "CertificateOfAnalysis",
+      "description": "Public lab Certificate of Analysis metadata linked to a product (PDF/JPEG/PNG stored in chunks).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "productId": { "type": "string", "maxLength": 128 },
+        "productName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "batchNumber": { "type": "string", "maxLength": 60 },
+        "labName": { "type": "string", "maxLength": 80 },
+        "testDate": { "type": "string", "maxLength": 10 },
+        "mimeType": {
+          "type": "string",
+          "enum": ["application/pdf", "image/jpeg", "image/png"]
+        },
+        "fileName": { "type": "string", "maxLength": 120 },
+        "fileUrl": { "type": "string", "maxLength": 200 },
+        "sizeBytes": { "type": "integer" },
+        "chunkCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "maxLength": 120 }
+      },
+      "required": [
+        "id",
+        "title",
+        "productId",
+        "productName",
+        "batchNumber",
+        "labName",
+        "testDate",
+        "mimeType",
+        "fileName",
+        "fileUrl",
+        "sizeBytes",
+        "chunkCount",
+        "createdAt",
+        "createdBy"
+      ]
+    },
+    "CoaChunk": {
+      "title": "CoaChunk",
+      "description": "Base64 chunk storing a portion of a Certificate of Analysis PDF or image.",
+      "type": "object",
+      "properties": {
+        "coaId": { "type": "string", "maxLength": 128 },
+        "index": { "type": "integer" },
+        "data": { "type": "string", "maxLength": 600000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "maxLength": 120 }
+      },
+      "required": ["coaId", "index", "data", "createdAt", "createdBy"]
     }
   },
   "firestore": {
@@ -252,6 +305,14 @@
     "/media_meta/{mediaId}": {
       "schema": { "$ref": "#/entities/MediaMeta" },
       "description": "Admin-only lightweight index of uploaded cloud media assets."
+    },
+    "/coas/{coaId}": {
+      "schema": { "$ref": "#/entities/CertificateOfAnalysis" },
+      "description": "Public Certificate of Analysis metadata records managed by admins."
+    },
+    "/coa_chunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/CoaChunk" },
+      "description": "Chunked PDF/JPEG/PNG binary data for Certificate of Analysis files."
     }
   }
 }

@@ -31,6 +31,8 @@ import {
 } from './siteContent.ts';
 import type {
   AdminMember,
+  CertificateOfAnalysis,
+  CoaMimeType,
   MediaAsset,
   Order,
   OrderItem,
@@ -854,5 +856,218 @@ export async function deleteCloudMedia(mediaId: string): Promise<void> {
     await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `media/${mediaId}`);
+  }
+}
+
+// ==================== CERTIFICATES OF ANALYSIS (COA) ====================
+
+const COA_CHUNK_CHAR_SIZE = 550000;
+const COA_MAX_BYTES = 4 * 1024 * 1024;
+const COA_ALLOWED_MIMES: CoaMimeType[] = [
+  'application/pdf',
+  'image/jpeg',
+  'image/png',
+];
+
+function mapCoaDoc(d: QueryDocumentSnapshot): CertificateOfAnalysis {
+  const data = d.data();
+  const mime = COA_ALLOWED_MIMES.includes(data.mimeType as CoaMimeType)
+    ? (data.mimeType as CoaMimeType)
+    : 'application/pdf';
+  return {
+    id: d.id,
+    title: String(data.title || 'Certificate of Analysis'),
+    productId: typeof data.productId === 'string' && data.productId ? data.productId : null,
+    productName: String(data.productName || ''),
+    batchNumber: String(data.batchNumber || ''),
+    labName: String(data.labName || ''),
+    testDate: String(data.testDate || ''),
+    mimeType: mime,
+    fileName: String(data.fileName || 'certificate'),
+    fileUrl: String(data.fileUrl || `/api/coa/${d.id}`),
+    sizeBytes: Number(data.sizeBytes || 0),
+    chunkCount: Math.max(1, Number(data.chunkCount || 1)),
+    createdAt: timestampToIso(data.createdAt),
+    createdBy: String(data.createdBy || ''),
+  };
+}
+
+export async function listCoas(): Promise<CertificateOfAnalysis[]> {
+  const path = 'coas';
+  try {
+    const q = query(collection(db, path), orderBy('createdAt', 'desc'), limit(250));
+    const snap = await getDocsFromServer(q);
+    return snap.docs.map(mapCoaDoc);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export function subscribeCoas(
+  onData: (coas: CertificateOfAnalysis[]) => void,
+  onError?: (error: unknown) => void,
+): Unsubscribe {
+  const q = query(collection(db, 'coas'), orderBy('createdAt', 'desc'), limit(250));
+  return onSnapshot(
+    q,
+    (snap) => {
+      onData(snap.docs.map(mapCoaDoc));
+    },
+    (error) => {
+      console.error('Firestore COAs subscription error:', error);
+      onError?.(error);
+    },
+  );
+}
+
+export async function createCoa(input: {
+  title: string;
+  productId: string | null;
+  productName: string;
+  batchNumber: string;
+  labName: string;
+  testDate: string;
+  fileName: string;
+  dataUrl: string;
+  createdByEmail: string;
+}): Promise<CertificateOfAnalysis> {
+  const cleanTitle = input.title.trim().slice(0, 120);
+  const cleanProductName = input.productName.trim().slice(0, 80);
+  const cleanProductId = input.productId?.trim().slice(0, 128) || null;
+  const cleanBatch = input.batchNumber.trim().slice(0, 60);
+  const cleanLab = input.labName.trim().slice(0, 80);
+  const cleanDate = /^\d{4}-\d{2}-\d{2}$/.test(input.testDate.trim())
+    ? input.testDate.trim()
+    : '';
+  const cleanFileName =
+    input.fileName.trim().slice(0, 120) || 'certificate-of-analysis';
+  const createdBy = input.createdByEmail.trim().toLowerCase().slice(0, 120);
+
+  if (!cleanTitle || !cleanProductName) {
+    throw new Error('Enter a title and product name for this Certificate of Analysis.');
+  }
+
+  const match =
+    /^data:(application\/pdf|image\/jpeg|image\/png);base64,([A-Za-z0-9+/=]+)$/.exec(
+      input.dataUrl.trim(),
+    );
+  if (!match) {
+    throw new Error('Upload a valid PDF, JPEG, or PNG file.');
+  }
+
+  const mimeType = match[1] as CoaMimeType;
+  const base64Body = match[2];
+  const padding = base64Body.endsWith('==') ? 2 : base64Body.endsWith('=') ? 1 : 0;
+  const sizeBytes = Math.floor((base64Body.length * 3) / 4) - padding;
+  if (sizeBytes < 12 || sizeBytes > COA_MAX_BYTES) {
+    throw new Error('COA file must be 4 MB or smaller.');
+  }
+
+  const chunks: string[] = [];
+  for (let i = 0; i < base64Body.length; i += COA_CHUNK_CHAR_SIZE) {
+    chunks.push(base64Body.slice(i, i + COA_CHUNK_CHAR_SIZE));
+  }
+  if (chunks.length < 1 || chunks.length > 10) {
+    throw new Error('COA file is too large for cloud storage (max 4 MB).');
+  }
+
+  const id = generateSafeId('coa');
+  const fileUrl = `/api/coa/${id}`;
+
+  try {
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'coas', id), {
+      id,
+      title: cleanTitle,
+      productId: cleanProductId,
+      productName: cleanProductName,
+      batchNumber: cleanBatch,
+      labName: cleanLab,
+      testDate: cleanDate,
+      mimeType,
+      fileName: cleanFileName,
+      fileUrl,
+      sizeBytes,
+      chunkCount: chunks.length,
+      createdAt: serverTimestamp(),
+      createdBy,
+    });
+    for (let i = 0; i < chunks.length; i += 1) {
+      batch.set(doc(db, 'coa_chunks', `${id}_${i}`), {
+        coaId: id,
+        index: i,
+        data: chunks[i],
+        createdAt: serverTimestamp(),
+        createdBy,
+      });
+    }
+    await batch.commit();
+    return {
+      id,
+      title: cleanTitle,
+      productId: cleanProductId,
+      productName: cleanProductName,
+      batchNumber: cleanBatch,
+      labName: cleanLab,
+      testDate: cleanDate,
+      mimeType,
+      fileName: cleanFileName,
+      fileUrl,
+      sizeBytes,
+      chunkCount: chunks.length,
+      createdAt: new Date().toISOString(),
+      createdBy,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `coas/${id}`);
+  }
+}
+
+export async function updateCoaMeta(
+  id: string,
+  patch: {
+    title: string;
+    productId: string | null;
+    productName: string;
+    batchNumber: string;
+    labName: string;
+    testDate: string;
+  },
+): Promise<void> {
+  const cleanTitle = patch.title.trim().slice(0, 120);
+  const cleanProductName = patch.productName.trim().slice(0, 80);
+  const cleanDate = /^\d{4}-\d{2}-\d{2}$/.test(patch.testDate.trim())
+    ? patch.testDate.trim()
+    : '';
+  if (!cleanTitle || !cleanProductName) {
+    throw new Error('Title and product name are required.');
+  }
+  const path = `coas/${id}`;
+  try {
+    await updateDoc(doc(db, 'coas', id), {
+      title: cleanTitle,
+      productId: patch.productId?.trim().slice(0, 128) || null,
+      productName: cleanProductName,
+      batchNumber: patch.batchNumber.trim().slice(0, 60),
+      labName: patch.labName.trim().slice(0, 80),
+      testDate: cleanDate,
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function removeCoa(coa: CertificateOfAnalysis): Promise<void> {
+  const path = `coas/${coa.id}`;
+  try {
+    const batch = writeBatch(db);
+    batch.delete(doc(db, 'coas', coa.id));
+    const totalChunks = Math.max(1, Math.min(10, Math.round(coa.chunkCount || 1)));
+    for (let i = 0; i < totalChunks; i += 1) {
+      batch.delete(doc(db, 'coa_chunks', `${coa.id}_${i}`));
+    }
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
   }
 }

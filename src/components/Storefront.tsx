@@ -3,6 +3,11 @@ import {
   Check,
   ChevronDown,
   Copy,
+  Download,
+  ExternalLink,
+  FileCheck2,
+  FileText,
+  Image as ImageIcon,
   Menu,
   MessageCircle,
   Minus,
@@ -14,7 +19,12 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import type { CartItem, OrderReceipt, Product } from '../types.ts';
+import type {
+  CartItem,
+  CertificateOfAnalysis,
+  OrderReceipt,
+  Product,
+} from '../types.ts';
 import { BottleVisual } from './BottleVisual.tsx';
 import {
   buildTelUrl,
@@ -33,11 +43,18 @@ import {
   DEFAULT_LAB_BANNER_IMAGE,
   fetchProducts as loadProductsFromDb,
   fetchStoreSettings,
+  subscribeCoas,
   subscribeProducts,
 } from '../lib/storeService.ts';
 
-const CATEGORIES = ['All', 'Whey Isolate', 'Plant Based', 'Casein', 'Mass'] as const;
-type CategoryFilter = (typeof CATEGORIES)[number];
+const STORE_TABS = ['Products', 'Certificate of Analysis'] as const;
+type StoreTab = (typeof STORE_TABS)[number];
+
+function formatFileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
 
 interface StorefrontProps {
   onNavigateAdmin: () => void;
@@ -50,7 +67,13 @@ export function Storefront({ onNavigateAdmin }: StorefrontProps) {
   const [content, setContent] = useState<SiteContent>(DEFAULT_SITE_CONTENT);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [category, setCategory] = useState<CategoryFilter>('All');
+  const [activeTab, setActiveTab] = useState<StoreTab>('Products');
+
+  // Certificate of Analysis state
+  const [coas, setCoas] = useState<CertificateOfAnalysis[]>([]);
+  const [coasLoading, setCoasLoading] = useState(true);
+  const [coaQuery, setCoaQuery] = useState('');
+  const [previewCoa, setPreviewCoa] = useState<CertificateOfAnalysis | null>(null);
 
   const [cart, setCart] = useState<CartItem[]>([]);
   const [addedId, setAddedId] = useState<string | null>(null);
@@ -89,7 +112,7 @@ export function Storefront({ onNavigateAdmin }: StorefrontProps) {
   }
 
   useEffect(() => {
-    const unsubscribe = subscribeProducts(
+    const unsubscribeProds = subscribeProducts(
       (data) => {
         setProducts(data);
         setLoadError(null);
@@ -98,6 +121,15 @@ export function Storefront({ onNavigateAdmin }: StorefrontProps) {
       () => {
         setLoadError('Unable to load products right now.');
         setLoading(false);
+      },
+    );
+    const unsubscribeCoas = subscribeCoas(
+      (data) => {
+        setCoas(data);
+        setCoasLoading(false);
+      },
+      () => {
+        setCoasLoading(false);
       },
     );
     fetchStoreSettings()
@@ -111,7 +143,10 @@ export function Storefront({ onNavigateAdmin }: StorefrontProps) {
       .catch(() => {
         // Keep defaults if settings cannot be fetched
       });
-    return unsubscribe;
+    return () => {
+      unsubscribeProds();
+      unsubscribeCoas();
+    };
   }, []);
 
   useEffect(() => {
@@ -120,6 +155,7 @@ export function Storefront({ onNavigateAdmin }: StorefrontProps) {
         setCartOpen(false);
         setSearchOpen(false);
         setMobileMenuOpen(false);
+        setPreviewCoa(null);
       }
     }
     window.addEventListener('keydown', onKeyDown);
@@ -140,17 +176,15 @@ export function Storefront({ onNavigateAdmin }: StorefrontProps) {
     );
   }, [products, searchQuery]);
 
-  const filteredProducts = useMemo(() => {
-    if (category === 'All') return products;
-    return products.filter((p) => {
-      const hay = `${p.name} ${p.badge} ${p.sub} ${p.label}`.toLowerCase();
-      if (category === 'Whey Isolate') return hay.includes('whey');
-      if (category === 'Plant Based') return hay.includes('plant');
-      if (category === 'Casein') return hay.includes('casein') || hay.includes('night');
-      if (category === 'Mass') return hay.includes('mass') || hay.includes('pro 42');
-      return true;
-    });
-  }, [products, category]);
+  const filteredCoas = useMemo(() => {
+    const q = coaQuery.trim().toLowerCase();
+    if (!q) return coas;
+    return coas.filter((c) =>
+      `${c.title} ${c.productName} ${c.batchNumber} ${c.labName} ${c.fileName}`
+        .toLowerCase()
+        .includes(q),
+    );
+  }, [coas, coaQuery]);
 
   const cartCount = useMemo(() => cart.reduce((sum, i) => sum + i.qty, 0), [cart]);
   const cartSubtotal = useMemo(
@@ -590,189 +624,373 @@ export function Storefront({ onNavigateAdmin }: StorefrontProps) {
         </div>
       </div>
 
-      {/* FEATURED COLLECTION */}
+      {/* PRODUCTS & CERTIFICATE OF ANALYSIS */}
       <section id="products" className="mx-auto max-w-6xl scroll-mt-16 px-4 py-12 sm:px-6 sm:py-16 lg:py-20">
         <div className="mb-8 flex flex-col justify-between gap-4 sm:mb-10 md:flex-row md:items-end md:gap-5">
           <div>
-            {content.products_eyebrow && (
-              <p className="mb-1.5 text-xs font-medium text-[#52687c] sm:text-sm">
-                {content.products_eyebrow}
-              </p>
-            )}
+            <p className="mb-1.5 text-xs font-medium text-[#52687c] sm:text-sm">
+              {activeTab === 'Certificate of Analysis'
+                ? 'Third-Party Lab Verification'
+                : content.products_eyebrow || 'Shop the Collection'}
+            </p>
             <h2 className="text-[clamp(1.55rem,3vw,2.25rem)] font-normal tracking-[-0.02em] text-[#092035] [text-wrap:balance]">
-              {content.products_title_prefix}{' '}
-              {content.products_title_accent && (
-                <strong className="font-extrabold">{content.products_title_accent}</strong>
+              {activeTab === 'Certificate of Analysis' ? (
+                <>
+                  Certificate of <strong className="font-extrabold">Analysis</strong>
+                </>
+              ) : (
+                <>
+                  {content.products_title_prefix}{' '}
+                  {content.products_title_accent && (
+                    <strong className="font-extrabold">{content.products_title_accent}</strong>
+                  )}
+                </>
               )}
             </h2>
           </div>
 
           <div
             role="tablist"
-            aria-label="Filter products by category"
+            aria-label="Browse store sections"
             className="no-scrollbar flex max-w-full items-center gap-1 overflow-x-auto rounded-lg bg-[#e2ebf4] p-1 sm:w-fit"
           >
-            {CATEGORIES.map((cat) => {
-              const active = category === cat;
+            {STORE_TABS.map((tab) => {
+              const active = activeTab === tab;
               return (
                 <button
-                  key={cat}
+                  key={tab}
                   type="button"
                   role="tab"
                   aria-selected={active}
-                  onClick={() => setCategory(cat)}
-                  className={`shrink-0 cursor-pointer rounded-md px-3.5 py-2 text-xs font-semibold whitespace-nowrap transition-colors ${
+                  onClick={() => setActiveTab(tab)}
+                  className={`shrink-0 cursor-pointer rounded-md px-4 py-2 text-xs font-semibold whitespace-nowrap transition-colors sm:text-sm ${
                     active
                       ? 'bg-white text-[#092035] shadow-sm'
                       : 'text-[#496075] hover:text-[#092035]'
                   }`}
                 >
-                  {cat}
+                  {tab}
                 </button>
               );
             })}
           </div>
         </div>
 
-        {loading ? (
-          <div className="grid grid-cols-2 gap-3 sm:gap-5 lg:grid-cols-3 lg:gap-6">
-            {[0, 1, 2, 3, 4, 5].map((n) => (
-              <div
-                key={n}
-                className="overflow-hidden rounded-xl border border-[#dce6f0] bg-white p-2.5 sm:p-4"
-              >
-                <div className="mb-2.5 aspect-square w-full animate-pulse rounded-lg bg-[#e9f0f7] sm:mb-4 sm:aspect-[4/3]" />
-                <div className="mb-1.5 h-3 w-20 animate-pulse rounded bg-[#e9f0f7] sm:mb-2 sm:w-28" />
-                <div className="mb-1.5 h-4 w-28 animate-pulse rounded bg-[#e9f0f7] sm:mb-2 sm:h-5 sm:w-40" />
-                <div className="mb-3 h-3.5 w-24 animate-pulse rounded bg-[#e9f0f7] sm:mb-5 sm:h-4 sm:w-32" />
-                <div className="h-10 w-full animate-pulse rounded-lg bg-[#e9f0f7]" />
-              </div>
-            ))}
-          </div>
-        ) : loadError ? (
-          <div className="rounded-xl border border-[#f0c7c7] bg-white p-8 text-center">
-            <p className="mb-4 text-sm text-[#8a1f1f]">{loadError}</p>
-            <button
-              type="button"
-              onClick={() => {
-                setLoading(true);
-                fetchProducts();
-              }}
-              className="cursor-pointer rounded-lg bg-[#092035] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#143656]"
-            >
-              Retry
-            </button>
-          </div>
-        ) : products.length === 0 ? (
-          <div className="rounded-xl border border-[#dce6f0] bg-white p-10 text-center">
-            <p className="mb-3 text-sm text-[#52687c]">
-              No products are published in your store catalog yet.
-            </p>
-            <button
-              type="button"
-              onClick={onNavigateAdmin}
-              className="cursor-pointer rounded-lg bg-[#092035] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#143656]"
-            >
-              Add Products in Admin
-            </button>
-          </div>
-        ) : filteredProducts.length === 0 ? (
-          <div className="rounded-xl border border-[#dce6f0] bg-white p-10 text-center">
-            <p className="mb-3 text-sm text-[#52687c]">
-              No products match the selected filter.
-            </p>
-            <button
-              type="button"
-              onClick={() => setCategory('All')}
-              className="cursor-pointer rounded-lg bg-[#092035] px-5 py-2 text-sm font-semibold text-white hover:bg-[#143656]"
-            >
-              Show All Products
-            </button>
-          </div>
-        ) : (
-          <div className="grid grid-cols-2 gap-3 sm:gap-5 lg:grid-cols-3 lg:gap-6">
-            {filteredProducts.map((product) => {
-              const inCartQty =
-                cart.find((c) => c.productId === product.id)?.qty ?? 0;
-              const soldOut = product.stock <= 0;
-              const maxReached = !soldOut && inCartQty >= product.stock;
-              const justAdded = addedId === product.id;
-
-              return (
-                <article
-                  key={product.id}
-                  className="group flex flex-col overflow-hidden rounded-xl border border-[#dce6f0] bg-white p-2.5 transition-transform duration-200 hover:-translate-y-0.5 hover:shadow-[0_12px_28px_rgba(9,32,53,0.08)] sm:p-4"
+        {activeTab === 'Products' ? (
+          loading ? (
+            <div className="grid grid-cols-2 gap-3 sm:gap-5 lg:grid-cols-3 lg:gap-6">
+              {[0, 1, 2, 3, 4, 5].map((n) => (
+                <div
+                  key={n}
+                  className="overflow-hidden rounded-xl border border-[#dce6f0] bg-white p-2.5 sm:p-4"
                 >
-                  <div className="mb-2.5 aspect-square w-full overflow-hidden rounded-lg bg-[#f4f7fb] sm:mb-4 sm:aspect-[4/3]">
-                    <BottleVisual
-                      name={product.name}
-                      label={product.label}
-                      badge={product.badge}
-                      capColor={product.cap_color}
-                      imageUrl={product.image_url}
-                      className="transition-transform duration-300 group-hover:scale-[1.03]"
-                    />
-                  </div>
+                  <div className="mb-2.5 aspect-square w-full animate-pulse rounded-lg bg-[#e9f0f7] sm:mb-4 sm:aspect-[4/3]" />
+                  <div className="mb-1.5 h-3 w-20 animate-pulse rounded bg-[#e9f0f7] sm:mb-2 sm:w-28" />
+                  <div className="mb-1.5 h-4 w-28 animate-pulse rounded bg-[#e9f0f7] sm:mb-2 sm:h-5 sm:w-40" />
+                  <div className="mb-3 h-3.5 w-24 animate-pulse rounded bg-[#e9f0f7] sm:mb-5 sm:h-4 sm:w-32" />
+                  <div className="h-10 w-full animate-pulse rounded-lg bg-[#e9f0f7]" />
+                </div>
+              ))}
+            </div>
+          ) : loadError ? (
+            <div className="rounded-xl border border-[#f0c7c7] bg-white p-8 text-center">
+              <p className="mb-4 text-sm text-[#8a1f1f]">{loadError}</p>
+              <button
+                type="button"
+                onClick={() => {
+                  setLoading(true);
+                  fetchProducts();
+                }}
+                className="cursor-pointer rounded-lg bg-[#092035] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#143656]"
+              >
+                Retry
+              </button>
+            </div>
+          ) : products.length === 0 ? (
+            <div className="rounded-xl border border-[#dce6f0] bg-white p-10 text-center">
+              <p className="mb-3 text-sm text-[#52687c]">
+                No products are published in your store catalog yet.
+              </p>
+              <button
+                type="button"
+                onClick={onNavigateAdmin}
+                className="cursor-pointer rounded-lg bg-[#092035] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#143656]"
+              >
+                Add Products in Admin
+              </button>
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 gap-3 sm:gap-5 lg:grid-cols-3 lg:gap-6">
+              {products.map((product) => {
+                const inCartQty =
+                  cart.find((c) => c.productId === product.id)?.qty ?? 0;
+                const soldOut = product.stock <= 0;
+                const maxReached = !soldOut && inCartQty >= product.stock;
+                const justAdded = addedId === product.id;
 
-                  <div className="mb-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] leading-tight text-[#52687c] sm:mb-1.5 sm:gap-2 sm:text-xs">
-                    <span className="font-medium text-[#143656]">{product.badge}</span>
-                    <span aria-hidden="true">·</span>
-                    <span
-                      className={
-                        soldOut
-                          ? 'font-semibold text-[#991b1b]'
-                          : product.stock <= 10
-                            ? 'font-semibold text-[#b45309]'
-                            : ''
-                      }
-                    >
-                      {soldOut ? 'Out of stock' : `${product.stock} in stock`}
-                    </span>
-                  </div>
-
-                  <div className="mb-0.5 flex flex-col gap-0.5 sm:mb-1 sm:flex-row sm:items-baseline sm:justify-between sm:gap-3">
-                    <h3 className="text-[13.5px] leading-snug font-semibold text-[#092035] sm:text-[16px]">
-                      {product.name}
-                    </h3>
-                    <span className="font-mono text-[13px] font-semibold text-[#092035] tabular-nums sm:text-[15px]">
-                      ${Number(product.price).toFixed(2)}
-                    </span>
-                  </div>
-
-                  <p className="mb-3 text-xs leading-snug text-[#52687c] sm:mb-5 sm:text-sm">
-                    {product.sub}
-                  </p>
-
-                  <button
-                    type="button"
-                    disabled={soldOut || maxReached}
-                    onClick={() => addToCart(product)}
-                    className={`mt-auto flex h-10 w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg px-2 text-xs font-semibold whitespace-nowrap transition-colors disabled:cursor-not-allowed disabled:bg-[#cbd7e3] disabled:text-[#52687c] sm:gap-2 sm:px-3 sm:text-sm ${
-                      justAdded
-                        ? 'bg-[#14532d] text-white'
-                        : 'bg-[#092035] text-white hover:bg-[#143656]'
-                    }`}
+                return (
+                  <article
+                    key={product.id}
+                    className="group flex flex-col overflow-hidden rounded-xl border border-[#dce6f0] bg-white p-2.5 transition-transform duration-200 hover:-translate-y-0.5 hover:shadow-[0_12px_28px_rgba(9,32,53,0.08)] sm:p-4"
                   >
-                    {soldOut ? (
-                      'Out of Stock'
-                    ) : maxReached ? (
-                      <>
-                        <span className="sm:hidden">Max in Cart</span>
-                        <span className="hidden sm:inline">Max Stock in Cart</span>
-                      </>
-                    ) : justAdded ? (
-                      <>
-                        <Check className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
-                        <span className="sm:hidden">Added</span>
-                        <span className="hidden sm:inline">Added to cart</span>
-                      </>
-                    ) : (
-                      'Add to cart'
-                    )}
-                  </button>
-                </article>
-              );
-            })}
+                    <div className="mb-2.5 aspect-square w-full overflow-hidden rounded-lg bg-[#f4f7fb] sm:mb-4 sm:aspect-[4/3]">
+                      <BottleVisual
+                        name={product.name}
+                        label={product.label}
+                        badge={product.badge}
+                        capColor={product.cap_color}
+                        imageUrl={product.image_url}
+                        className="transition-transform duration-300 group-hover:scale-[1.03]"
+                      />
+                    </div>
+
+                    <div className="mb-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] leading-tight text-[#52687c] sm:mb-1.5 sm:gap-2 sm:text-xs">
+                      <span className="font-medium text-[#143656]">{product.badge}</span>
+                      <span aria-hidden="true">·</span>
+                      <span
+                        className={
+                          soldOut
+                            ? 'font-semibold text-[#991b1b]'
+                            : product.stock <= 10
+                              ? 'font-semibold text-[#b45309]'
+                              : ''
+                        }
+                      >
+                        {soldOut ? 'Out of stock' : `${product.stock} in stock`}
+                      </span>
+                    </div>
+
+                    <div className="mb-0.5 flex flex-col gap-0.5 sm:mb-1 sm:flex-row sm:items-baseline sm:justify-between sm:gap-3">
+                      <h3 className="text-[13.5px] leading-snug font-semibold text-[#092035] sm:text-[16px]">
+                        {product.name}
+                      </h3>
+                      <span className="font-mono text-[13px] font-semibold text-[#092035] tabular-nums sm:text-[15px]">
+                        ${Number(product.price).toFixed(2)}
+                      </span>
+                    </div>
+
+                    <p className="mb-3 text-xs leading-snug text-[#52687c] sm:mb-5 sm:text-sm">
+                      {product.sub}
+                    </p>
+
+                    <button
+                      type="button"
+                      disabled={soldOut || maxReached}
+                      onClick={() => addToCart(product)}
+                      className={`mt-auto flex h-10 w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg px-2 text-xs font-semibold whitespace-nowrap transition-colors disabled:cursor-not-allowed disabled:bg-[#cbd7e3] disabled:text-[#52687c] sm:gap-2 sm:px-3 sm:text-sm ${
+                        justAdded
+                          ? 'bg-[#14532d] text-white'
+                          : 'bg-[#092035] text-white hover:bg-[#143656]'
+                      }`}
+                    >
+                      {soldOut ? (
+                        'Out of Stock'
+                      ) : maxReached ? (
+                        <>
+                          <span className="sm:hidden">Max in Cart</span>
+                          <span className="hidden sm:inline">Max Stock in Cart</span>
+                        </>
+                      ) : justAdded ? (
+                        <>
+                          <Check className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
+                          <span className="sm:hidden">Added</span>
+                          <span className="hidden sm:inline">Added to cart</span>
+                        </>
+                      ) : (
+                        'Add to cart'
+                      )}
+                    </button>
+                  </article>
+                );
+              })}
+            </div>
+          )
+        ) : (
+          /* CERTIFICATE OF ANALYSIS VIEW */
+          <div className="space-y-6">
+            <div className="flex flex-col justify-between gap-3 rounded-xl border border-[#dce6f0] bg-white p-4 sm:flex-row sm:items-center sm:px-5">
+              <div className="flex items-start gap-3">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[#edf3f9] text-[#092035]">
+                  <FileCheck2 className="h-5 w-5" />
+                </div>
+                <div>
+                  <p className="text-sm font-semibold text-[#092035]">
+                    Verified Lab Reports
+                  </p>
+                  <p className="text-xs text-[#52687c]">
+                    {coas.length}{' '}
+                    {coas.length === 1 ? 'certificate' : 'certificates'} published. View or
+                    download any PDF, JPEG, or PNG report below.
+                  </p>
+                </div>
+              </div>
+              {coas.length > 0 && (
+                <div className="relative w-full sm:w-64">
+                  <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#647b91]" />
+                  <input
+                    type="text"
+                    value={coaQuery}
+                    onChange={(e) => setCoaQuery(e.target.value)}
+                    placeholder="Search product, lot #, or lab..."
+                    className="h-10 w-full rounded-lg border border-[#cbd9e8] bg-[#f8fbff] pr-3 pl-9 text-base text-[#092035] focus:border-[#143656] focus:bg-white focus:outline-none sm:h-9 sm:text-sm"
+                  />
+                </div>
+              )}
+            </div>
+
+            {coasLoading ? (
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 sm:gap-5">
+                {[0, 1, 2].map((n) => (
+                  <div
+                    key={n}
+                    className="overflow-hidden rounded-xl border border-[#dce6f0] bg-white p-4"
+                  >
+                    <div className="mb-4 aspect-[4/3] w-full animate-pulse rounded-lg bg-[#e9f0f7]" />
+                    <div className="mb-2 h-3 w-24 animate-pulse rounded bg-[#e9f0f7]" />
+                    <div className="mb-2 h-5 w-44 animate-pulse rounded bg-[#e9f0f7]" />
+                    <div className="h-10 w-full animate-pulse rounded-lg bg-[#e9f0f7]" />
+                  </div>
+                ))}
+              </div>
+            ) : coas.length === 0 ? (
+              <div className="rounded-xl border border-[#dce6f0] bg-white px-6 py-12 text-center">
+                <FileCheck2 className="mx-auto mb-3 h-9 w-9 text-[#9db0c2]" />
+                <h3 className="mb-1 text-base font-semibold text-[#092035]">
+                  No Certificates of Analysis published yet
+                </h3>
+                <p className="mx-auto max-w-md text-sm text-[#52687c]">
+                  Lab reports for our products will appear here as soon as they are uploaded.
+                </p>
+              </div>
+            ) : filteredCoas.length === 0 ? (
+              <div className="rounded-xl border border-[#dce6f0] bg-white px-6 py-10 text-center">
+                <p className="mb-3 text-sm text-[#52687c]">
+                  No lab reports match &ldquo;{coaQuery.trim()}&rdquo;.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setCoaQuery('')}
+                  className="cursor-pointer rounded-lg bg-[#092035] px-4 py-2 text-xs font-semibold text-white hover:bg-[#143656]"
+                >
+                  Clear Search
+                </button>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 sm:gap-5">
+                {filteredCoas.map((coa) => {
+                  const isPdf = coa.mimeType === 'application/pdf';
+                  const typeLabel = isPdf
+                    ? 'PDF'
+                    : coa.mimeType === 'image/png'
+                      ? 'PNG'
+                      : 'JPEG';
+                  return (
+                    <article
+                      key={coa.id}
+                      className="group flex flex-col overflow-hidden rounded-xl border border-[#dce6f0] bg-white p-4 transition-transform duration-200 hover:-translate-y-0.5 hover:shadow-[0_12px_28px_rgba(9,32,53,0.08)]"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setPreviewCoa(coa)}
+                        className="relative mb-4 block aspect-[4/3] w-full cursor-pointer overflow-hidden rounded-lg border border-[#e4ecf4] bg-[#f4f7fb] text-left"
+                      >
+                        {isPdf ? (
+                          <div className="flex h-full w-full flex-col items-center justify-center bg-[#f8fbff] p-4 text-center">
+                            <div className="mb-2.5 flex h-14 w-14 items-center justify-center rounded-xl border border-[#fecaca] bg-[#fef2f2] text-[#991b1b]">
+                              <FileText className="h-7 w-7" />
+                            </div>
+                            <span className="font-mono text-xs font-bold tracking-wider text-[#092035]">
+                              PDF LAB REPORT
+                            </span>
+                            <span className="mt-1 line-clamp-1 max-w-full text-[11px] text-[#52687c]">
+                              {coa.fileName}
+                            </span>
+                          </div>
+                        ) : (
+                          <img
+                            src={coa.fileUrl}
+                            alt={coa.title}
+                            loading="lazy"
+                            className="h-full w-full object-cover object-top transition-transform duration-300 group-hover:scale-[1.03]"
+                          />
+                        )}
+                      </button>
+
+                      <div className="mb-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11.5px] text-[#52687c]">
+                        <span
+                          className={`inline-flex items-center gap-1 font-mono font-semibold ${
+                            isPdf ? 'text-[#991b1b]' : 'text-[#0369a1]'
+                          }`}
+                        >
+                          {isPdf ? (
+                            <FileText className="h-3 w-3" />
+                          ) : (
+                            <ImageIcon className="h-3 w-3" />
+                          )}
+                          {typeLabel}
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span className="font-mono tabular-nums">
+                          {formatFileSize(coa.sizeBytes)}
+                        </span>
+                        {coa.testDate && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="font-mono tabular-nums">{coa.testDate}</span>
+                          </>
+                        )}
+                      </div>
+
+                      <h3 className="mb-1 text-[15px] leading-snug font-semibold text-[#092035]">
+                        {coa.title}
+                      </h3>
+                      <p className="mb-3 text-xs font-medium text-[#3b5268]">
+                        {coa.productName}
+                      </p>
+
+                      {(coa.batchNumber || coa.labName) && (
+                        <div className="mb-4 space-y-0.5 rounded-lg bg-[#f8fbff] px-3 py-2 text-xs text-[#52687c]">
+                          {coa.batchNumber && (
+                            <p>
+                              Batch / Lot:{' '}
+                              <span className="font-mono font-semibold text-[#092035]">
+                                {coa.batchNumber}
+                              </span>
+                            </p>
+                          )}
+                          {coa.labName && (
+                            <p>
+                              Lab:{' '}
+                              <span className="font-medium text-[#092035]">
+                                {coa.labName}
+                              </span>
+                            </p>
+                          )}
+                        </div>
+                      )}
+
+                      <div className="mt-auto grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setPreviewCoa(coa)}
+                          className="inline-flex h-10 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-[#092035] px-3 text-xs font-semibold text-white transition-colors hover:bg-[#143656]"
+                        >
+                          <ExternalLink className="h-3.5 w-3.5" />
+                          <span>View</span>
+                        </button>
+                        <a
+                          href={`${coa.fileUrl}?download=1`}
+                          className="inline-flex h-10 items-center justify-center gap-1.5 rounded-lg border border-[#d2dfec] bg-white px-3 text-xs font-semibold text-[#092035] transition-colors hover:bg-[#edf3f9]"
+                        >
+                          <Download className="h-3.5 w-3.5" />
+                          <span>Download</span>
+                        </a>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            )}
           </div>
         )}
       </section>
@@ -911,18 +1129,21 @@ export function Storefront({ onNavigateAdmin }: StorefrontProps) {
               <h3 className="mb-3 text-sm font-semibold text-white">Shop</h3>
               <ul className="space-y-2 text-sm">
                 <li>
-                  <a href="#products" onClick={() => setCategory('Whey Isolate')} className="hover:text-white">
-                    Whey Isolate
+                  <a
+                    href="#products"
+                    onClick={() => setActiveTab('Products')}
+                    className="hover:text-white"
+                  >
+                    Products
                   </a>
                 </li>
                 <li>
-                  <a href="#products" onClick={() => setCategory('Plant Based')} className="hover:text-white">
-                    Plant Based
-                  </a>
-                </li>
-                <li>
-                  <a href="#products" onClick={() => setCategory('Casein')} className="hover:text-white">
-                    Casein Night
+                  <a
+                    href="#products"
+                    onClick={() => setActiveTab('Certificate of Analysis')}
+                    className="hover:text-white"
+                  >
+                    Certificate of Analysis
                   </a>
                 </li>
               </ul>
@@ -1021,7 +1242,7 @@ export function Storefront({ onNavigateAdmin }: StorefrontProps) {
       )}
 
       {/* FLOATING WHATSAPP & TELEGRAM QUICK CONTACT */}
-      {!cartOpen && !searchOpen && !mobileMenuOpen && (contactWhatsAppUrl || contactTelegramUrl) && (
+      {!cartOpen && !searchOpen && !mobileMenuOpen && !previewCoa && (contactWhatsAppUrl || contactTelegramUrl) && (
         <div className="fixed right-4 bottom-4 z-30 flex flex-col gap-2.5 sm:right-6 sm:bottom-6">
           {contactTelegramUrl && (
             <a
@@ -1516,6 +1737,92 @@ export function Storefront({ onNavigateAdmin }: StorefrontProps) {
           )}
         </div>
       </aside>
+
+      {/* COA PREVIEW MODAL */}
+      {previewCoa && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={previewCoa.title}
+          onClick={() => setPreviewCoa(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#092035]/65 p-3 backdrop-blur-[2px] sm:p-6"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="flex max-h-[92dvh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-[#dce6f0] bg-white shadow-[0_24px_48px_rgba(9,32,53,0.3)]"
+          >
+            <div className="flex shrink-0 items-start justify-between gap-3 border-b border-[#e4ecf4] px-4 py-3.5 sm:px-6 sm:py-4">
+              <div className="min-w-0">
+                <h2 className="truncate text-base font-bold text-[#092035]">
+                  {previewCoa.title}
+                </h2>
+                <p className="mt-0.5 text-xs text-[#52687c]">
+                  {previewCoa.productName}
+                  {previewCoa.batchNumber ? ` · Lot ${previewCoa.batchNumber}` : ''}
+                  {previewCoa.labName ? ` · ${previewCoa.labName}` : ''}
+                  {previewCoa.testDate ? ` · ${previewCoa.testDate}` : ''}
+                </p>
+              </div>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <a
+                  href={previewCoa.fileUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="hidden h-9 items-center gap-1.5 rounded-lg border border-[#d2dfec] bg-white px-3 text-xs font-semibold text-[#092035] hover:bg-[#edf3f9] sm:inline-flex"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                  <span>Open</span>
+                </a>
+                <a
+                  href={`${previewCoa.fileUrl}?download=1`}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#092035] px-3 text-xs font-semibold text-white hover:bg-[#143656]"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">Download</span>
+                </a>
+                <button
+                  type="button"
+                  onClick={() => setPreviewCoa(null)}
+                  aria-label="Close preview"
+                  className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg text-[#52687c] hover:bg-[#edf3f9] hover:text-[#092035]"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+            </div>
+
+            <div className="min-h-0 flex-1 overflow-auto bg-[#f4f7fb] p-3 sm:p-5">
+              {previewCoa.mimeType === 'application/pdf' ? (
+                <div className="space-y-3">
+                  <iframe
+                    src={previewCoa.fileUrl}
+                    title={previewCoa.title}
+                    className="h-[68dvh] w-full rounded-lg border border-[#dce6f0] bg-white"
+                  />
+                  <p className="text-center text-xs text-[#52687c]">
+                    If the PDF does not display inline on your device,{' '}
+                    <a
+                      href={previewCoa.fileUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="font-semibold text-[#092035] underline"
+                    >
+                      open it in a new tab
+                    </a>{' '}
+                    or download it above.
+                  </p>
+                </div>
+              ) : (
+                <img
+                  src={previewCoa.fileUrl}
+                  alt={previewCoa.title}
+                  className="mx-auto max-h-[72dvh] w-auto rounded-lg border border-[#dce6f0] bg-white object-contain"
+                />
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

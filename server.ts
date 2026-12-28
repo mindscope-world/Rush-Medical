@@ -256,6 +256,109 @@ app.get('/api/media/:id', async (req, res) => {
   }
 });
 
+app.get('/api/coa/:id', async (req, res) => {
+  const coaId = req.params.id || '';
+  if (!SAFE_MEDIA_ID_RE.test(coaId)) {
+    res.status(400).json({ error: 'Invalid certificate ID.' });
+    return;
+  }
+
+  const baseDocsUrl =
+    `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(FIREBASE_PROJECT_ID)}` +
+    `/databases/${encodeURIComponent(FIRESTORE_DATABASE_ID)}/documents`;
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 12000);
+  try {
+    const metaRes = await fetch(`${baseDocsUrl}/coas/${encodeURIComponent(coaId)}`, {
+      signal: controller.signal,
+    });
+    if (metaRes.status === 404) {
+      res.status(404).json({ error: 'Certificate not found.' });
+      return;
+    }
+    if (!metaRes.ok) {
+      res.status(502).json({ error: 'Unable to load certificate right now.' });
+      return;
+    }
+
+    const metaJson = (await metaRes.json()) as {
+      fields?: {
+        mimeType?: { stringValue?: string };
+        fileName?: { stringValue?: string };
+        chunkCount?: { integerValue?: string | number };
+      };
+    };
+
+    const mimeType = metaJson.fields?.mimeType?.stringValue || '';
+    const allowedMimes = ['application/pdf', 'image/jpeg', 'image/png'];
+    if (!allowedMimes.includes(mimeType)) {
+      res.status(404).json({ error: 'Unsupported certificate format.' });
+      return;
+    }
+
+    const chunkCount = Number(metaJson.fields?.chunkCount?.integerValue || 0);
+    if (!Number.isInteger(chunkCount) || chunkCount < 1 || chunkCount > 10) {
+      res.status(404).json({ error: 'Invalid certificate storage metadata.' });
+      return;
+    }
+
+    const chunkPromises = Array.from({ length: chunkCount }, async (_unused, idx) => {
+      const chunkId = `${coaId}_${idx}`;
+      const chunkRes = await fetch(
+        `${baseDocsUrl}/coa_chunks/${encodeURIComponent(chunkId)}`,
+        { signal: controller.signal },
+      );
+      if (!chunkRes.ok) {
+        throw new Error(`Missing chunk ${idx}`);
+      }
+      const chunkJson = (await chunkRes.json()) as {
+        fields?: { data?: { stringValue?: string } };
+      };
+      const part = chunkJson.fields?.data?.stringValue || '';
+      if (!part || !/^[A-Za-z0-9+/=]+$/.test(part)) {
+        throw new Error(`Invalid chunk ${idx}`);
+      }
+      return part;
+    });
+
+    const parts = await Promise.all(chunkPromises);
+    const buffer = Buffer.from(parts.join(''), 'base64');
+    if (buffer.length < 12) {
+      res.status(404).json({ error: 'Certificate file is incomplete.' });
+      return;
+    }
+
+    const validBytes =
+      mimeType === 'application/pdf'
+        ? verifyPdfMagicBytes(buffer)
+        : verifyImageMagicBytes(buffer, mimeType);
+    if (!validBytes) {
+      res.status(404).json({ error: 'Certificate file format mismatch.' });
+      return;
+    }
+
+    const rawFileName = metaJson.fields?.fileName?.stringValue || 'certificate';
+    const safeDownloadName = rawFileName
+      .replace(/[^a-zA-Z0-9._-]/g, '_')
+      .slice(0, 100) || 'certificate';
+    const isDownload = req.query.download === '1' || req.query.download === 'true';
+
+    res.setHeader('Content-Type', mimeType);
+    res.setHeader(
+      'Content-Disposition',
+      `${isDownload ? 'attachment' : 'inline'}; filename="${safeDownloadName}"`,
+    );
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    res.send(buffer);
+  } catch {
+    res.status(502).json({ error: 'Unable to reach certificate storage.' });
+  } finally {
+    clearTimeout(timeout);
+  }
+});
+
 // ==================== PROTECTED ADMIN MEDIA ROUTES ====================
 
 app.post('/api/admin/uploads', requireFirebaseAdmin, (req, res) => {

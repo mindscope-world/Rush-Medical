@@ -129,3 +129,22 @@ export interface AdminMember {
   addedBy: string;
   createdAt: string;
 }
+
+export type CoaMimeType = 'application/pdf' | 'image/jpeg' | 'image/png';
+
+export interface CertificateOfAnalysis {
+  id: string;
+  title: string;
+  productId: string | null;
+  productName: string;
+  batchNumber: string;
+  labName: string;
+  testDate: string;
+  mimeType: CoaMimeType;
+  fileName: string;
+  fileUrl: string;
+  sizeBytes: number;
+  chunkCount: number;
+  createdAt: string;
+  createdBy: string;
+}

@@ -746,18 +746,12 @@ export function Storefront({ onNavigateAdmin }: StorefrontProps) {
 
                     <div className="mb-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] leading-tight text-[#52687c] sm:mb-1.5 sm:gap-2 sm:text-xs">
                       <span className="font-medium text-[#143656]">{product.badge}</span>
-                      <span aria-hidden="true">·</span>
-                      <span
-                        className={
-                          soldOut
-                            ? 'font-semibold text-[#991b1b]'
-                            : product.stock <= 10
-                              ? 'font-semibold text-[#b45309]'
-                              : ''
-                        }
-                      >
-                        {soldOut ? 'Out of stock' : `${product.stock} in stock`}
-                      </span>
+                      {soldOut && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="font-semibold text-[#991b1b]">Out of stock</span>
+                        </>
+                      )}
                     </div>
 
                     <div className="mb-0.5 flex flex-col gap-0.5 sm:mb-1 sm:flex-row sm:items-baseline sm:justify-between sm:gap-3">
